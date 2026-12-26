@@ -3,7 +3,7 @@
   Setter opp og publiserer fornyeren i dens egen Cloudflare-konto. Kjøres av eieren fra PC-en, aldri i Actions.
 
 .DESCRIPTION
-  1. Sjekker at gh og npx finnes, og at wrangler er logget inn i fornyerens konto (ikke hovedkontoen).
+  1. Sjekker at gh og npx finnes, og ber om et kortlivet token for fornyerens konto (ikke hovedkontoen).
   2. Lager KV-lageret for tilstanden hvis det mangler, og publiserer Workeren med den ekte id-en i en lokal kopi av
      oppsettet (.deploy.wrangler.jsonc, ikke i git).
   3. Legger inn hemmelighetene som mangler. Oppstartstokenet og appnøkkelen leses skjult eller fra fil og vises
@@ -28,6 +28,7 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $Org = 'hofstadnet'
+$Worker = 'hofstadnet-token-rotator'
 $Root = Split-Path -Parent $PSScriptRoot
 Set-Location $Root
 
@@ -44,9 +45,17 @@ function New-RandomB64([int]$Bytes) {
 function Invoke-Wrangler { & npx --no-install wrangler @args; if ($LASTEXITCODE -ne 0) { throw "wrangler $($args -join ' ') feilet." } }
 # Verdien går på stdin, aldri som argument, så den ikke havner i prosesslista eller historikken
 function Set-WorkerSecret([string]$Name, [string]$Value) {
-  $Value | & npx --no-install wrangler secret put $Name --config .deploy.wrangler.jsonc | Out-Null
-  if ($LASTEXITCODE -ne 0) { throw "Fikk ikke lagret $Name i Workeren." }
+  $null = Invoke-Rot 'PUT' "/workers/scripts/$Worker/secrets" @{ name = $Name; text = $Value; type = 'secret_text' }
   Write-Host "  $Name er lagret."
+}
+# Kall mot fornyerens konto med tokenet for publisering. Feilen viser bare metode, sti og Cloudflares melding.
+function Invoke-Rot([string]$Method, [string]$Path, $Body) {
+  $p = @{ Method = $Method; Uri = "https://api.cloudflare.com/client/v4/accounts/$script:rot$Path"; Headers = @{ Authorization = "Bearer $env:CLOUDFLARE_API_TOKEN" } }
+  if ($null -ne $Body) { $p.ContentType = 'application/json; charset=utf-8'; $p.Body = [Text.Encoding]::UTF8.GetBytes(($Body | ConvertTo-Json -Compress)) }
+  try { return Invoke-RestMethod @p } catch {
+    $msg = $_.ErrorDetails.Message; if (-not $msg) { $msg = $_.Exception.Message }
+    throw "Cloudflare svarte med feil på $Method $Path`: $msg"
+  }
 }
 
 # GitHub-appen lages med manifest (https://docs.github.com/apps/sharing-github-apps/registering-a-github-app-from-a-manifest):
@@ -101,7 +110,7 @@ if (-not (Test-Path node_modules)) { & npm ci; if ($LASTEXITCODE -ne 0) { throw 
 # 1. Kontoene. Hovedkontoen står som variabel i status. Fornyerens konto skal være en annen.
 $main = (& gh variable get CLOUDFLARE_ACCOUNT_ID --repo "$Org/status").Trim()
 if ($main -notmatch '^[0-9a-f]{32}$') { throw 'Fant ikke CLOUDFLARE_ACCOUNT_ID i hofstadnet/status. Er du logget inn med gh auth login?' }
-$rot = if ($AccountId) { $AccountId } else { $env:CLOUDFLARE_ACCOUNT_ID }
+$script:rot = if ($AccountId) { $AccountId } else { $env:CLOUDFLARE_ACCOUNT_ID }
 if (-not $rot) { $rot = (Read-Host 'ID-en til fornyerens nye konto (32 tegn, står i adressen i dashbordet når kontoen er valgt)').Trim() }
 if ($rot -notmatch '^[0-9a-f]{32}$') { throw 'Konto-id-en skal være 32 tegn 0-9 og a-f.' }
 if ($rot -eq $main) { throw 'Dette er hovedkontoen. Fornyeren skal ligge i sin egen konto, se docs/oppsett.md punkt 2.' }
@@ -122,12 +131,11 @@ try {
 
 # 2. KV-lageret og publiseringen. Den ekte id-en står bare i den lokale kopien av oppsettet.
 $title = 'token-rotator-state'
-$list = (& npx --no-install wrangler kv namespace list) -join "`n" | ConvertFrom-Json
-$ns = @($list | Where-Object { $_.title -eq $title })
+# Rett mot API-et: Wrangler skriver annen tekst rundt JSON-en, som ikke kan leses sikkert
+$ns = @((Invoke-Rot 'GET' '/storage/kv/namespaces?per_page=100').result | Where-Object { $_.title -eq $title })
 if ($ns.Count -eq 0) {
-  Invoke-Wrangler kv namespace create $title | Out-Null
-  $list = (& npx --no-install wrangler kv namespace list) -join "`n" | ConvertFrom-Json
-  $ns = @($list | Where-Object { $_.title -eq $title })
+  $null = Invoke-Rot 'POST' '/storage/kv/namespaces' @{ title = $title }
+  $ns = @((Invoke-Rot 'GET' '/storage/kv/namespaces?per_page=100').result | Where-Object { $_.title -eq $title })
   Write-Host "Laget KV-lageret $title."
 }
 if ($ns.Count -ne 1) { throw "Fant ikke ett KV-lager med navnet $title." }
@@ -139,8 +147,8 @@ Invoke-Wrangler deploy --config .deploy.wrangler.jsonc
 if ($Mode -ne 'on') { Write-Host "Ferdig. Fornyeren står i $Mode. Kjør uten -Mode for å slå den på igjen."; return }
 
 # 3. Hemmelighetene som mangler
-$have = @()
-try { $have = @((& npx --no-install wrangler secret list --config .deploy.wrangler.jsonc) -join "`n" | ConvertFrom-Json | ForEach-Object { $_.name }) } catch { $have = @() }
+# Feiler lesingen, stopper skriptet: ellers kunne STATE_KEY blitt byttet, og fornyeren mistet sitt eget token
+$have = @((Invoke-Rot 'GET' "/workers/scripts/$Worker/secrets").result | ForEach-Object { $_.name })
 Write-Host ''
 Write-Host 'Hemmelighetene (det du skriver, vises ikke):'
 
