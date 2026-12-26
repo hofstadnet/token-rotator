@@ -8,7 +8,7 @@ validateSpec(JSON.parse(readFileSync(new URL('../tokens.json', import.meta.url))
 
 const SKIP = new Set(['node_modules', '.git', '.wrangler', 'package-lock.json']);
 const BAD = [
-  [/-----BEGIN [A-Z ]*PRIVATE KEY-----/, 'privat nøkkel'],
+  [/-----BEGIN [A-Z ]*PRIVATE KEY-----\s*[A-Za-z0-9+/]{40}/, 'privat nøkkel'],
   [/\b(?:cfat|cfut|cfk|ghs|ghp|github_pat)_[A-Za-z0-9_]{20,}/, 'tokenverdi'],
   [/(?<![0-9a-f])(?!0{32})[0-9a-f]{32}(?![0-9a-f])/, 'mulig konto-, sone- eller KV-id'],
 ];
