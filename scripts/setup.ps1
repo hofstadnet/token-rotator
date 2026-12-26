@@ -150,6 +150,15 @@ if ($ns.Count -ne 1) { throw "Fant ikke ett KV-lager med navnet $title." }
 $cfg = (Get-Content -Raw -Encoding UTF8 wrangler.jsonc).Replace('00000000000000000000000000000000', $ns[0].id)
 $cfg = $cfg -replace '"MODE": "[a-z]+"', ('"MODE": "' + $Mode + '"')
 [IO.File]::WriteAllText((Join-Path $Root '.deploy.wrangler.jsonc'), $cfg, (New-Object Text.UTF8Encoding $false))
+# En ny konto har ingen workers.dev-adresse, og uten den godtar ikke Cloudflare cron. Fornyeren svarer ikke der
+# (workers_dev er av), men kontoen må ha en.
+$sub = $null
+try { $sub = (Invoke-Rot 'GET' '/workers/subdomain').result.subdomain } catch { $sub = $null }
+if (-not $sub) {
+  $name = 'hn-rot-' + (-join ((1..6) | ForEach-Object { '{0:x2}' -f (Get-Random -Maximum 256) }))
+  $null = Invoke-Rot 'PUT' '/workers/subdomain' @{ subdomain = $name }
+  Write-Host "Laget workers.dev-adressen for kontoen ($name), som Cloudflare krever for cron."
+}
 Write-Host "Publiserer fornyeren med MODE=$Mode ..."
 Invoke-Wrangler @('deploy', '--config', '.deploy.wrangler.jsonc')
 # Stopp her hvis Workeren ikke finnes etterpå, i stedet for å gå videre til hemmelighetene
