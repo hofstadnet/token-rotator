@@ -21,5 +21,10 @@ for (const f of files) {
   const text = readFileSync(f, 'utf8');
   for (const [re, what] of BAD) if (re.test(text)) { console.error(`${f}: ${what}`); bad++; }
 }
+// Windows PowerShell 5.1 leser skript uten BOM som ANSI, så æøå ødelegger skriptet
+for (const f of files.filter((x) => x.endsWith('.ps1'))) {
+  const b = readFileSync(f);
+  if (!(b[0] === 0xef && b[1] === 0xbb && b[2] === 0xbf)) { console.error(`${f}: mangler UTF-8 BOM (Windows PowerShell leser æøå feil)`); bad++; }
+}
 if (bad) process.exit(1);
 console.log(`tokens.json er gyldig, og ${files.length} filer er sjekket.`);
