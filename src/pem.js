@@ -21,9 +21,15 @@ const RSA_ALG = new Uint8Array([0x30, 0x0d, 0x06, 0x09, 0x2a, 0x86, 0x48, 0x86, 
 
 /** Gir PKCS#8 DER-bytes fra en PEM-nøkkel i PKCS#1- eller PKCS#8-format. */
 export function pkcs8FromPem(pem) {
-  const m = /-----BEGIN (RSA )?PRIVATE KEY-----([\s\S]+?)-----END \1?PRIVATE KEY-----/.exec(String(pem));
-  if (!m) throw new Error('ukjent nøkkelformat');
-  const bytes = Uint8Array.from(atob(m[2].replace(/\s+/g, '')), (c) => c.charCodeAt(0));
-  if (!m[1]) return bytes;
+  // Uten regulære uttrykk over hele teksten, så en lang eller rar verdi ikke kan gjøre det tregt
+  const text = String(pem);
+  const rsa = text.includes('-----BEGIN RSA PRIVATE KEY-----');
+  const label = rsa ? 'RSA PRIVATE KEY' : 'PRIVATE KEY';
+  const begin = text.indexOf(`-----BEGIN ${label}-----`);
+  const end = text.indexOf(`-----END ${label}-----`, begin + 1);
+  if (begin < 0 || end < 0) throw new Error('ukjent nøkkelformat');
+  const b64 = text.slice(begin + label.length + 16, end).split('').filter((c) => c > ' ').join('');
+  const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+  if (!rsa) return bytes;
   return der(0x30, cat(new Uint8Array([0x02, 0x01, 0x00]), RSA_ALG, der(0x04, bytes)));
 }
