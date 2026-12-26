@@ -9,7 +9,7 @@ Gjør det første punktet for å stoppe alt med en gang. Resten rydder.
 2. **GitHub** → https://github.com/organizations/hofstadnet/settings/installations → HofstadNET Token Rotator →
    **Suspend** (eller Uninstall). Da kan den ikke skrive hemmeligheter.
 3. **Workeren**: `powershell -ExecutionPolicy Bypass -File scripts\setup.ps1 -Mode off`, eller slett den i
-   fornyerens konto med `npx wrangler delete`.
+   fornyerens konto med `npx.cmd wrangler delete`.
 
 Etterpå fornyes tokenene for hånd som før (`setup.ps1 -ReplaceTokens` i hvert repo). Status varsler 21 dager før de
 går ut.
