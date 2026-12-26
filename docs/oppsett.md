@@ -35,13 +35,16 @@ to-trinns innlogging på Cloudflare-brukeren (My Profile → Authentication), fo
 ## 3. Kjør skriptet
 
 ```powershell
-npx.cmd wrangler login
 powershell -ExecutionPolicy Bypass -File scripts\setup.ps1 -AccountId KONTO-ID -ZoneId SONE-ID
 # bytt KONTO-ID med id-en fra punkt 2 og SONE-ID med Zone ID for hofstad.net
 ```
 
-`wrangler login` åpner nettleseren én gang. Skriptet gjør resten og stopper bare for dette:
+Skriptet gjør resten og stopper bare for dette:
 
+0. **Tokenet for publisering** (klikk). Siden for tokenene i **fornyerens** konto åpnes. Create Token → Custom token,
+   navn `token-rotator-deploy`, Permissions **Account · Workers Scripts · Edit** og **Account · Workers KV Storage ·
+   Edit**, TTL 1 dag. Lim verdien inn (skjult). Det brukes bare mens skriptet kjører, og kan slettes etterpå. Vi bruker
+   ikke `wrangler login`, fordi innloggingen i nettleseren gir Wrangler mange flere rettigheter og ikke alltid virker.
 1. **Oppstartstokenet** (klikk). Siden for tokenene i hovedkontoen åpnes. Create Token → Custom token:
 
    | Felt | Verdi |
