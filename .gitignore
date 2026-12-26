@@ -22,3 +22,7 @@ __pycache__/
 *.key
 *.p12
 *.pfx
+
+# Oppsettet med den ekte KV-id-en, laget av scripts/setup.ps1 ved hver publisering
+.wrangler/
+.deploy.wrangler.jsonc

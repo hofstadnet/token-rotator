@@ -1,0 +1,191 @@
+// Selve fornyingen, som sertifikater med ACME: kort levetid, fornying i god tid, overlapp mellom gammelt og nytt,
+// kontroll før det gamle slettes, og varsel bare når noe feiler.
+//
+// For hvert token i den faste lista (tokens.json):
+//   1. Er det mindre enn renew_days igjen (eller finnes ikke tokenet), lages et nytt med rettighetene fra lista.
+//   2. Det nye tokenet må få svar på kallene i «check», ellers slettes det, og det gamle står urørt.
+//   3. Verdien legges i hemmelighetene i GitHub-miljøene. Verdien finnes bare i minnet under kjøringen.
+//   4. Først når alle hemmelighetene er skrevet, settes de gamle tokenene med samme navn til sletting etter
+//      overlap_days. Jobber som alt har startet med det gamle, får kjøre ferdig.
+// Feiler steg 3 halvveis, beholdes både det nye og det gamle, og neste kjøring lager et nytt og skriver alt på nytt.
+//
+// Fornyerens eget token har bare «Account API Tokens Write». Det sjekkes ved hver kjøring: har det flere rettigheter,
+// stopper fornyeren. Det byttes når det er SELF_RENEW_DAYS igjen.
+
+import { cf as cfClient, sha256hex } from './cf.js';
+import { SCOPES, daysOf, renewDaysOf } from './spec.js';
+import { loadSelf, loadState, saveSelf, saveState } from './state.js';
+
+export const DAY = 864e5;
+export const SELF_DAYS = 90;
+export const SELF_RENEW_DAYS = 60;
+export const SELF_GROUP = /^Account API Tokens (Write|Edit)$/;
+const MAX_RUNS = 30;
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const iso = (t) => new Date(t).toISOString().replace(/\.\d{3}Z$/, 'Z');
+const date = (s) => (s ? String(s).slice(0, 10) : null);
+
+/** Bygger policyene for Cloudflare fra lista: rettighetene slås opp etter navn og ressurstype. */
+export function buildPolicies(t, { groups, account, zoneId, bucket }) {
+  const resources = {
+    account: { [`com.cloudflare.api.account.${account}`]: '*' },
+    zone: { [`com.cloudflare.api.account.zone.${zoneId}`]: '*' },
+    bucket: { [`com.cloudflare.edge.r2.bucket.${account}_default_${bucket}`]: '*' },
+  };
+  return t.policies.map((p) => ({
+    effect: 'allow',
+    resources: resources[p.scope],
+    permission_groups: p.groups.map((name) => {
+      const g = groups.find((x) => x.name === name && (x.scopes || []).includes(SCOPES[p.scope]));
+      if (!g) throw new Error(`rettigheten «${name}» for ${p.scope} finnes ikke i Cloudflare`);
+      return { id: g.id };
+    }),
+  }));
+}
+
+/** Prøver kallene i check med det nye tokenet. Nye tokens kan bruke litt tid før de virker overalt. */
+async function checkToken(t, value, { account, zoneId, fetch, wait, tries }) {
+  const c = cfClient(value, { fetch });
+  for (const path of t.check || []) {
+    const p = path.replace('{account}', account).replace('{zone}', zoneId);
+    for (let i = 1; ; i++) {
+      try { await c.get(p); break; } catch (e) { if (i >= tries) throw new Error(`${t.name} får ikke svar på ${path} (${e.status || 'feil'})`); await wait(); }
+    }
+  }
+}
+
+async function secretValue(from, made) {
+  if (from === 'value') return made.value;
+  if (from === 'id') return made.id;
+  return sha256hex(made.value);
+}
+
+/**
+ * Én kjøring. deps: kv, gh (fra gh.js, ikke innlogget), fetch, now, log, wait. env: BOOT_TOKEN, STATE_KEY,
+ * ACCOUNT_ID, ZONE_ID, MODE (on, plan eller off). Gir rapporten til Status, uten verdier og id-er.
+ */
+export async function run(spec, env, deps) {
+  const now = deps.now ?? Date.now();
+  const log = deps.log ?? (() => {});
+  const wait = deps.wait ?? (() => sleep(5000));
+  const tries = deps.tries ?? 12;
+  const mode = ['on', 'plan', 'off'].includes(env.MODE) ? env.MODE : 'plan';
+  const report = { schema: 'hofstadnet-rotation/1', at: iso(now), mode, ok: true, self: null, tokens: [], problems: [] };
+  const fail = (msg) => { report.ok = false; report.problems.push(String(msg).slice(0, 200)); log('rotation.failed', { problem: String(msg).slice(0, 200) }); };
+  if (mode === 'off') { report.problems.push('fornyeren er slått av (MODE=off)'); return report; }
+
+  const account = env.ACCOUNT_ID;
+  const zoneId = env.ZONE_ID;
+  const state = await loadState(deps.kv);
+
+  // Fornyerens eget token: det siste den laget selv, ellers oppstartstokenet
+  let selfValue = null;
+  try { selfValue = await loadSelf(deps.kv, env.STATE_KEY); } catch { fail('kunne ikke lese fornyerens eget token i KV'); return report; }
+  selfValue ||= env.BOOT_TOKEN;
+  if (!selfValue) { fail('mangler fornyerens token (BOOT_TOKEN)'); return report; }
+  const api = cfClient(selfValue, { fetch: deps.fetch });
+
+  let self, groups, all;
+  try {
+    const v = (await api.get(`/accounts/${account}/tokens/verify`)).result;
+    self = (await api.get(`/accounts/${account}/tokens/${v.id}`)).result;
+    groups = (await api.get(`/accounts/${account}/tokens/permission_groups`)).result || [];
+    const nameOf = (g) => g.name || groups.find((x) => x.id === g.id)?.name || '';
+    const extra = (self.policies || []).flatMap((p) => p.permission_groups || []).filter((g) => !SELF_GROUP.test(nameOf(g)));
+    if (extra.length || !(self.policies || []).length) {
+      fail('fornyerens token har flere rettigheter enn «Account API Tokens Write», så fornyeren stopper');
+      return report;
+    }
+    all = await api.all(`/accounts/${account}/tokens`);
+  } catch (e) { fail(`kunne ikke lese tokenene i Cloudflare: ${e.message}`); return report; }
+  report.self = { expires: date(self.expires_on) };
+
+  for (const t of spec.tokens) {
+    const st = state.tokens[t.name] || { pending: [] };
+    const same = all.filter((x) => x.name === t.name);
+    const current = same.find((x) => x.id === st.current?.id) || same.slice().sort((a, b) => Date.parse(b.issued_on || 0) - Date.parse(a.issued_on || 0))[0];
+    const exp = current?.expires_on ? Date.parse(current.expires_on) : NaN;
+    const left = Number.isFinite(exp) ? Math.floor((exp - now) / DAY) : null;
+    const need = !current || left == null || left < renewDaysOf(spec, t) || st.retry;
+    const row = { name: t.name, repo: t.repo, expires: date(current?.expires_on), days_left: left, result: need ? 'due' : 'ok' };
+    report.tokens.push(row);
+    if (!need || mode === 'plan') { if (need) row.result = 'planned'; state.tokens[t.name] = st; continue; }
+
+    let made = null;
+    let written = 0;
+    try {
+      const policies = buildPolicies(t, { groups, account, zoneId, bucket: spec.bucket });
+      // Har tokenet i dag andre rettigheter enn lista, fornyes det ikke: da er lista feil, eller noen har endret
+      // tokenet for hånd. allow_rights_change i lista godtar endringen én gang, med vilje.
+      if (current && !t.allow_rights_change) {
+        const ids = (ps) => [...new Set((ps || []).flatMap((p) => (p.permission_groups || []).map((g) => g.id)))].sort().join(',');
+        if (ids(current.policies) !== ids(policies)) throw new Error('rettighetene i lista er ulike dem tokenet har i dag, så det fornyes ikke (rett tokens.json, eller sett allow_rights_change)');
+      }
+      const expiresOn = iso(now + daysOf(spec, t) * DAY);
+      made = (await api.call('POST', `/accounts/${account}/tokens`, { name: t.name, policies, expires_on: expiresOn })).result;
+      await checkToken(t, made.value, { account, zoneId, fetch: deps.fetch, wait, tries });
+      for (const s of t.secrets) {
+        await deps.gh.setEnvSecret(t.repo, s.env, s.name, await secretValue(s.from, made));
+        written++;
+      }
+      // Alt er skrevet: de andre med samme navn slettes etter overlappen
+      const deleteAfter = iso(now + spec.defaults.overlap_days * DAY);
+      const pending = new Map((st.pending || []).map((p) => [p.id, p]));
+      for (const x of all.filter((y) => y.name === t.name && y.id !== made.id)) if (!pending.has(x.id)) pending.set(x.id, { id: x.id, delete_after: deleteAfter });
+      state.tokens[t.name] = { current: { id: made.id, expires: expiresOn, renewed: iso(now) }, pending: [...pending.values()] };
+      Object.assign(row, { expires: date(expiresOn), days_left: daysOf(spec, t), result: 'renewed' });
+      log('rotation.renewed', { token: t.name });
+    } catch (e) {
+      row.result = 'failed';
+      fail(`${t.name}: ${e.message}`);
+      if (made && written === 0) {
+        try { await api.call('DELETE', `/accounts/${account}/tokens/${made.id}`); } catch { fail(`${t.name}: det nye tokenet kunne ikke slettes igjen`); }
+        state.tokens[t.name] = st;
+      } else if (made) {
+        // Noen hemmeligheter har fått det nye: behold begge, og lag et nytt neste gang
+        state.tokens[t.name] = { ...st, retry: true };
+      }
+    } finally {
+      if (made) made.value = null;
+    }
+  }
+
+  // Slett gamle tokens når overlappen er over. Bare id-er fornyeren har satt til sletting, og bare med riktig navn.
+  if (mode === 'on') {
+    for (const t of spec.tokens) {
+      const st = state.tokens[t.name];
+      if (!st?.pending?.length) continue;
+      const keep = [];
+      for (const p of st.pending) {
+        const tok = all.find((x) => x.id === p.id);
+        if (!tok) continue;
+        if (tok.name !== t.name || Date.parse(p.delete_after) > now) { keep.push(p); continue; }
+        try { await api.call('DELETE', `/accounts/${account}/tokens/${p.id}`); log('rotation.deleted', { token: t.name }); } catch (e) { keep.push(p); fail(`${t.name}: kunne ikke slette det gamle (${e.status || 'feil'})`); }
+      }
+      st.pending = keep;
+    }
+  }
+
+  // Bytt fornyerens eget token i god tid. Det nye prøves før det lagres, og det gamle slettes først etterpå.
+  const selfLeft = self.expires_on ? (Date.parse(self.expires_on) - now) / DAY : 0;
+  if (mode === 'on' && selfLeft < SELF_RENEW_DAYS) {
+    let made = null;
+    try {
+      const policies = self.policies.map((p) => ({ effect: p.effect || 'allow', resources: p.resources, permission_groups: p.permission_groups.map((g) => ({ id: g.id })) }));
+      made = (await api.call('POST', `/accounts/${account}/tokens`, { name: spec.self, policies, expires_on: iso(now + SELF_DAYS * DAY) })).result;
+      const next = cfClient(made.value, { fetch: deps.fetch });
+      for (let i = 1; ; i++) { try { await next.get(`/accounts/${account}/tokens/verify`); break; } catch (e) { if (i >= tries) throw e; await wait(); } }
+      await saveSelf(deps.kv, env.STATE_KEY, made.value);
+      try { await next.call('DELETE', `/accounts/${account}/tokens/${self.id}`); } catch { fail('fornyerens gamle token kunne ikke slettes'); }
+      report.self = { expires: date(iso(now + SELF_DAYS * DAY)), renewed: true };
+      log('rotation.self_renewed', {});
+    } catch (e) {
+      fail(`fornyerens eget token: ${e.message}`);
+      if (made) { try { await api.call('DELETE', `/accounts/${account}/tokens/${made.id}`); } catch { /* går ut av seg selv */ } }
+    } finally { if (made) made.value = null; }
+  }
+
+  state.runs = [{ at: report.at, ok: report.ok, renewed: report.tokens.filter((r) => r.result === 'renewed').map((r) => r.name), failed: report.tokens.filter((r) => r.result === 'failed').map((r) => r.name) }, ...state.runs].slice(0, MAX_RUNS);
+  await saveState(deps.kv, state);
+  return report;
+}

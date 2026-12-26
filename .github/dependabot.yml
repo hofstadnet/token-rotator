@@ -13,15 +13,16 @@ updates:
       actions:
         patterns: ["*"]
 
-  # TILPASS: fjern kommentaren for økosystemene repoet bruker (npm, pip, gomod, docker, ...).
-  # - package-ecosystem: npm
-  #   directory: /
-  #   schedule:
-  #     interval: monthly
-  #   labels: ["dependencies"]
-  #   cooldown:
-  #     default-days: 7
-  #     semver-major-days: 30
-  #   groups:
-  #     npm:
-  #       patterns: ["*"]
+  # npm slås aldri sammen av seg selv her (dependabot-automerge.yml tar bare Actions): koden har tilgang til å lage
+  # tokens, så hver ny versjon av tweetnacl, blakejs og wrangler leses før den publiseres fra PC-en.
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: monthly
+    labels: ["dependencies"]
+    cooldown:
+      default-days: 14
+      semver-major-days: 30
+    groups:
+      npm:
+        patterns: ["*"]

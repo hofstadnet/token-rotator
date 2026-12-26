@@ -1,0 +1,150 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { run } from '../../src/rotate.js';
+import { validateSpec } from '../../src/spec.js';
+import { ACCOUNT, ZONE, DAY, SPEC, memKv, fakeCf, fakeGh } from './fakes.mjs';
+
+const NOW = Date.parse('2027-03-01T03:17:00Z');
+const STATE_KEY = btoa(String.fromCharCode(...new Uint8Array(32).fill(7)));
+const envFor = (cfx, mode = 'on') => ({ MODE: mode, BOOT_TOKEN: cfx.self.value, STATE_KEY, ACCOUNT_ID: ACCOUNT, ZONE_ID: ZONE });
+const deps = (cfx, gh, kv, now = NOW) => ({ fetch: cfx.fetch, gh, kv, now, wait: async () => {}, tries: 2 });
+const named = (cfx, name) => [...cfx.tokens.values()].filter((t) => t.name === name);
+
+test('lista i testene er gyldig', () => { validateSpec(SPEC); });
+
+test('første kjøring lager alle tokenene og legger verdiene i miljøene', async () => {
+  const cfx = fakeCf({ now: NOW }); const gh = fakeGh(); const kv = memKv();
+  const r = await run(SPEC, envFor(cfx), deps(cfx, gh, kv));
+  assert.equal(r.ok, true, r.problems.join());
+  assert.deepEqual(r.tokens.map((t) => t.result), ['renewed', 'renewed']);
+  const deploy = named(cfx, 'demo-deploy')[0];
+  assert.equal(gh.written.find((w) => w.name === 'CLOUDFLARE_DEPLOY_TOKEN').value, deploy.value);
+  const state = named(cfx, 'demo-state-read')[0];
+  assert.equal(gh.written.find((w) => w.name === 'R2_ACCESS_KEY_ID').value, state.id);
+  assert.equal(gh.written.find((w) => w.name === 'R2_SECRET_ACCESS_KEY').value, createHash('sha256').update(state.value).digest('hex'));
+  // Rettighetene er bare de fra lista, på riktige ressurser
+  assert.deepEqual(deploy.policies.map((p) => Object.keys(p.resources)[0]), [`com.cloudflare.api.account.${ACCOUNT}`, `com.cloudflare.api.account.zone.${ZONE}`]);
+  assert.equal(Date.parse(deploy.expires_on), NOW + 60 * DAY);
+  assert.ok(Object.keys(named(cfx, 'demo-state-read')[0].policies[0].resources)[0].endsWith(`${ACCOUNT}_default_test-bucket`));
+});
+
+test('rapporten har aldri verdier eller id-er', async () => {
+  const cfx = fakeCf({ now: NOW }); const gh = fakeGh(); const kv = memKv();
+  const r = await run(SPEC, envFor(cfx), deps(cfx, gh, kv));
+  const text = JSON.stringify(r);
+  for (const t of cfx.tokens.values()) { assert.ok(!text.includes(t.value)); assert.ok(!text.includes(t.id)); }
+});
+
+test('ingenting skjer før det er under 30 dager igjen, og det gamle slettes først etter overlappen', async () => {
+  const cfx = fakeCf({ now: NOW }); const gh = fakeGh(); const kv = memKv();
+  await run(SPEC, envFor(cfx), deps(cfx, gh, kv));
+  const first = named(cfx, 'demo-deploy')[0];
+  gh.written.length = 0;
+  let r = await run(SPEC, envFor(cfx), deps(cfx, gh, kv, NOW + 20 * DAY));
+  assert.deepEqual(r.tokens.map((t) => t.result), ['ok', 'ok']);
+  assert.equal(gh.written.length, 0);
+  r = await run(SPEC, envFor(cfx), deps(cfx, gh, kv, NOW + 31 * DAY));
+  assert.equal(r.tokens[0].result, 'renewed');
+  assert.equal(named(cfx, 'demo-deploy').length, 2, 'det gamle står i overlappen');
+  await run(SPEC, envFor(cfx), deps(cfx, gh, kv, NOW + 37 * DAY));
+  assert.equal(named(cfx, 'demo-deploy').length, 2, 'fortsatt innenfor 7 dager');
+  await run(SPEC, envFor(cfx), deps(cfx, gh, kv, NOW + 38.1 * DAY));
+  assert.deepEqual(named(cfx, 'demo-deploy').map((t) => t.id).includes(first.id), false, 'det gamle er slettet');
+  assert.equal(named(cfx, 'demo-deploy').length, 1);
+});
+
+test('et token som ikke får svar på check, slettes igjen, og det gamle står urørt', async () => {
+  const cfx = fakeCf({ now: NOW }); const kv = memKv();
+  const old = cfx.mk('demo-deploy', [{ permission_groups: [{ id: 'g-scripts' }] }, { permission_groups: [{ id: 'g-routes' }] }], new Date(NOW + 10 * DAY).toISOString(), new Date(NOW - 50 * DAY).toISOString());
+  // samme Cloudflare, men alle nye demo-deploy får 403 på check
+  const cfy = { ...cfx, fetch: (u, i) => {
+    const t = [...cfx.tokens.values()].find((x) => `Bearer ${x.value}` === i?.headers?.Authorization);
+    if (t && t.name === 'demo-deploy' && t.id !== old.id && !String(u).includes('/tokens')) return Promise.resolve(new Response('{"success":false}', { status: 403 }));
+    return cfx.fetch(u, i);
+  } };
+  const gh = fakeGh();
+  const r = await run({ ...SPEC, tokens: [SPEC.tokens[0]] }, envFor(cfx), deps(cfy, gh, kv));
+  assert.equal(r.ok, false);
+  assert.equal(r.tokens[0].result, 'failed');
+  assert.match(r.problems[0], /får ikke svar/);
+  assert.deepEqual(named(cfx, 'demo-deploy').map((t) => t.id), [old.id]);
+  assert.equal(gh.written.length, 0);
+});
+
+test('feiler skrivingen halvveis, beholdes begge, og neste kjøring prøver på nytt', async () => {
+  const cfx = fakeCf({ now: NOW }); const kv = memKv();
+  const spec = { ...SPEC, tokens: [SPEC.tokens[1]] };
+  const r1 = await run(spec, envFor(cfx), deps(cfx, fakeGh({ fail: ['demo/tofu-plan/R2_SECRET_ACCESS_KEY'] }), kv));
+  assert.equal(r1.ok, false);
+  assert.equal(named(cfx, 'demo-state-read').length, 1, 'det nye beholdes, fordi én hemmelighet alt har det');
+  const gh = fakeGh();
+  const r2 = await run(spec, envFor(cfx), deps(cfx, gh, kv, NOW + DAY));
+  assert.equal(r2.ok, true, r2.problems.join());
+  assert.equal(gh.written.length, 2);
+  assert.equal(named(cfx, 'demo-state-read').length, 2, 'det halvferdige slettes først etter overlappen');
+});
+
+test('fornyeren stopper hvis eget token har flere rettigheter enn å lage token', async () => {
+  const cfx = fakeCf({ now: NOW, selfGroups: ['g-self', 'g-dns'] }); const gh = fakeGh(); const kv = memKv();
+  const r = await run(SPEC, envFor(cfx), deps(cfx, gh, kv));
+  assert.equal(r.ok, false);
+  assert.match(r.problems[0], /flere rettigheter/);
+  assert.equal(cfx.tokens.size, 1);
+});
+
+test('plan lager og sletter ingenting, off gjør ingenting', async () => {
+  const cfx = fakeCf({ now: NOW }); const gh = fakeGh(); const kv = memKv();
+  const r = await run(SPEC, envFor(cfx, 'plan'), deps(cfx, gh, kv));
+  assert.deepEqual(r.tokens.map((t) => t.result), ['planned', 'planned']);
+  assert.equal(cfx.tokens.size, 1);
+  const before = cfx.calls.length;
+  const off = await run(SPEC, envFor(cfx, 'off'), deps(cfx, gh, kv));
+  assert.equal(off.tokens.length, 0);
+  assert.equal(cfx.calls.length, before);
+});
+
+test('fornyerens eget token byttes når det er under 60 dager igjen, og oppstartstokenet slettes', async () => {
+  const cfx = fakeCf({ now: NOW, selfDaysLeft: 50 }); const gh = fakeGh(); const kv = memKv();
+  const boot = cfx.self;
+  const r = await run(SPEC, envFor(cfx), deps(cfx, gh, kv));
+  assert.equal(r.ok, true, r.problems.join());
+  assert.equal(r.self.renewed, true);
+  assert.equal(cfx.tokens.has(boot.id), false);
+  const selfs = named(cfx, 'token-rotator');
+  assert.equal(selfs.length, 1);
+  assert.deepEqual(selfs[0].policies[0].permission_groups.map((g) => g.id), ['g-self']);
+  // Neste kjøring bruker det nye fra KV, selv om BOOT_TOKEN er dødt
+  const r2 = await run(SPEC, envFor(cfx), deps(cfx, gh, kv, NOW + DAY));
+  assert.equal(r2.ok, true, r2.problems.join());
+  assert.ok(!kv.m.get('self/v1').includes(selfs[0].value), 'lagret kryptert');
+});
+
+test('ukjent rettighet gir feil for det tokenet, ikke de andre', async () => {
+  const cfx = fakeCf({ now: NOW }); const gh = fakeGh(); const kv = memKv();
+  const spec = { ...SPEC, tokens: [{ ...SPEC.tokens[0], policies: [{ scope: 'account', groups: ['Finnes Ikke Write'] }] }, SPEC.tokens[1]] };
+  const r = await run(spec, envFor(cfx), deps(cfx, gh, kv));
+  assert.deepEqual(r.tokens.map((t) => t.result), ['failed', 'renewed']);
+});
+
+test('et eksisterende token med andre rettigheter enn lista fornyes ikke, og står urørt', async () => {
+  const cfx = fakeCf({ now: NOW }); const gh = fakeGh(); const kv = memKv();
+  const old = cfx.mk('demo-deploy', [{ effect: 'allow', resources: {}, permission_groups: [{ id: 'g-scripts' }, { id: 'g-d1r' }] }], new Date(NOW + 5 * DAY).toISOString());
+  const r = await run({ ...SPEC, tokens: [SPEC.tokens[0]] }, envFor(cfx), deps(cfx, gh, kv));
+  assert.equal(r.tokens[0].result, 'failed');
+  assert.match(r.problems[0], /rettighetene i lista er ulike/);
+  assert.deepEqual(named(cfx, 'demo-deploy').map((t) => t.id), [old.id]);
+  const ok = await run({ ...SPEC, tokens: [{ ...SPEC.tokens[0], allow_rights_change: true }] }, envFor(cfx), deps(cfx, gh, kv, NOW + DAY));
+  assert.equal(ok.tokens[0].result, 'renewed');
+});
+
+test('et eksisterende token med samme rettigheter tas over, og det gamle slettes etter overlappen', async () => {
+  const cfx = fakeCf({ now: NOW }); const gh = fakeGh(); const kv = memKv();
+  const old = cfx.mk('demo-deploy', [{ effect: 'allow', resources: {}, permission_groups: [{ id: 'g-scripts' }] }, { effect: 'allow', resources: {}, permission_groups: [{ id: 'g-routes' }] }], new Date(NOW + 100 * DAY).toISOString());
+  const r = await run({ ...SPEC, tokens: [SPEC.tokens[0]] }, envFor(cfx), deps(cfx, gh, kv));
+  assert.equal(r.tokens[0].result, 'ok', 'over 30 dager igjen');
+  const r2 = await run({ ...SPEC, tokens: [SPEC.tokens[0]] }, envFor(cfx), deps(cfx, gh, kv, NOW + 75 * DAY));
+  assert.equal(r2.tokens[0].result, 'renewed');
+  await run({ ...SPEC, tokens: [SPEC.tokens[0]] }, envFor(cfx), deps(cfx, gh, kv, NOW + 83 * DAY));
+  assert.equal(cfx.tokens.has(old.id), false);
+});

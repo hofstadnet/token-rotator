@@ -1,0 +1,22 @@
+// Fornyeren i sin egen Cloudflare-konto. Publiseres bare fra PC-en til eieren (npm run deploy), aldri fra GitHub
+// Actions: da finnes ingen vei fra GitHub til fornyerens token. Se docs/oppsett.md.
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "hofstadnet-token-rotator",
+  "main": "src/index.js",
+  "compatibility_date": "2026-11-21",
+  // Ingen adresse: bare planen kjører Workeren
+  "workers_dev": false,
+  "preview_urls": false,
+  "vars": {
+    // on: fornyer. plan: viser bare hva som ville blitt gjort. off: gjør ingenting. scripts/setup.ps1 -Mode setter den.
+    "MODE": "on",
+    "GITHUB_ORG": "hofstadnet",
+    "STATUS_URL": "https://status.hofstad.net/ingest/rotation"
+  },
+  // id lages av «npx wrangler kv namespace create STATE» i fornyerens konto (docs/oppsett.md)
+  "kv_namespaces": [{ "binding": "STATE", "id": "00000000000000000000000000000000" }],
+  // Hver natt kl. 03:17 UTC. Status varsler hvis det går to døgn uten rapport.
+  "triggers": { "crons": ["17 3 * * *"] },
+  "observability": { "enabled": true, "logs": { "enabled": true, "invocation_logs": false } }
+}
