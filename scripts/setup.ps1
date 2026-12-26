@@ -3,7 +3,7 @@
   Setter opp og publiserer fornyeren i dens egen Cloudflare-konto. Kjøres av eieren fra PC-en, aldri i Actions.
 
 .DESCRIPTION
-  1. Sjekker at gh og npx finnes, og ber om et kortlivet token for fornyerens konto (ikke hovedkontoen).
+  1. Sjekker at gh og node finnes, og ber om et kortlivet token for fornyerens konto (ikke hovedkontoen).
   2. Lager KV-lageret for tilstanden hvis det mangler, og publiserer Workeren med den ekte id-en i en lokal kopi av
      oppsettet (.deploy.wrangler.jsonc, ikke i git).
   3. Legger inn hemmelighetene som mangler. Oppstartstokenet og appnøkkelen leses skjult eller fra fil og vises
@@ -42,7 +42,14 @@ function New-RandomB64([int]$Bytes) {
   [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($b)
   return [Convert]::ToBase64String($b)
 }
-function Invoke-Wrangler { & npx --no-install wrangler @args; if ($LASTEXITCODE -ne 0) { throw "wrangler $($args -join ' ') feilet." } }
+# Wrangler kjøres med node direkte. Gjennom npx.ps1 i Windows PowerShell 5.1 kom ikke argumentene fram, og Wrangler
+# skrev bare ut hjelpen. Et eget parameternavn (ikke $args) og en fast liste gjør at alt sendes som det står.
+function Invoke-Wrangler([string[]]$WranglerArgs) {
+  $bin = Join-Path $Root 'node_modules/wrangler/bin/wrangler.js'
+  if (-not (Test-Path $bin)) { throw 'Fant ikke Wrangler i node_modules. Kjør npm.cmd ci først.' }
+  & node $bin @WranglerArgs
+  if ($LASTEXITCODE -ne 0) { throw "wrangler $($WranglerArgs -join ' ') feilet (kode $LASTEXITCODE)." }
+}
 # Verdien går på stdin, aldri som argument, så den ikke havner i prosesslista eller historikken
 function Set-WorkerSecret([string]$Name, [string]$Value) {
   $null = Invoke-Rot 'PUT' "/workers/scripts/$Worker/secrets" @{ name = $Name; text = $Value; type = 'secret_text' }
@@ -104,8 +111,9 @@ function New-RotatorApp {
   return $app
 }
 
-foreach ($c in 'gh', 'npx') { if (-not (Get-Command $c -ErrorAction SilentlyContinue)) { throw "Fant ikke $c. Installer det først (docs/oppsett.md)." } }
-if (-not (Test-Path node_modules)) { & npm ci; if ($LASTEXITCODE -ne 0) { throw 'npm ci feilet.' } }
+foreach ($c in 'gh', 'node') { if (-not (Get-Command $c -ErrorAction SilentlyContinue)) { throw "Fant ikke $c. Installer det først (docs/oppsett.md)." } }
+$npm = if ($env:OS -eq 'Windows_NT') { 'npm.cmd' } else { 'npm' }
+if (-not (Test-Path node_modules/wrangler)) { & $npm ci; if ($LASTEXITCODE -ne 0) { throw 'npm ci feilet.' } }
 
 # 1. Kontoene. Hovedkontoen står som variabel i status. Fornyerens konto skal være en annen.
 $main = (& gh variable get CLOUDFLARE_ACCOUNT_ID --repo "$Org/status").Trim()
@@ -143,7 +151,10 @@ $cfg = (Get-Content -Raw -Encoding UTF8 wrangler.jsonc).Replace('000000000000000
 $cfg = $cfg -replace '"MODE": "[a-z]+"', ('"MODE": "' + $Mode + '"')
 [IO.File]::WriteAllText((Join-Path $Root '.deploy.wrangler.jsonc'), $cfg, (New-Object Text.UTF8Encoding $false))
 Write-Host "Publiserer fornyeren med MODE=$Mode ..."
-Invoke-Wrangler deploy --config .deploy.wrangler.jsonc
+Invoke-Wrangler @('deploy', '--config', '.deploy.wrangler.jsonc')
+# Stopp her hvis Workeren ikke finnes etterpå, i stedet for å gå videre til hemmelighetene
+try { $null = Invoke-Rot 'GET' "/workers/scripts/$Worker/settings" } catch { throw "Publiseringen gikk ikke: fant ikke Workeren $Worker i fornyerens konto etterpå." }
+Write-Host 'Publisert.'
 if ($Mode -ne 'on') { Write-Host "Ferdig. Fornyeren står i $Mode. Kjør uten -Mode for å slå den på igjen."; return }
 
 # 3. Hemmelighetene som mangler
