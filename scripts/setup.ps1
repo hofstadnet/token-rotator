@@ -106,8 +106,19 @@ if (-not $rot) { $rot = (Read-Host 'ID-en til fornyerens nye konto (32 tegn, st�
 if ($rot -notmatch '^[0-9a-f]{32}$') { throw 'Konto-id-en skal være 32 tegn 0-9 og a-f.' }
 if ($rot -eq $main) { throw 'Dette er hovedkontoen. Fornyeren skal ligge i sin egen konto, se docs/oppsett.md punkt 2.' }
 $env:CLOUDFLARE_ACCOUNT_ID = $rot
-& npx --no-install wrangler whoami | Out-Null
-if ($LASTEXITCODE -ne 0) { Write-Host 'Logg inn i Cloudflare i nettleseren som åpnes.'; Invoke-Wrangler login }
+# Wrangler bruker et kortlivet token for fornyerens konto, ikke innlogging i nettleseren. Tokenet når bare den kontoen,
+# lagres ikke og trengs bare mens skriptet kjører.
+if (-not $env:CLOUDFLARE_API_TOKEN) {
+  Write-Host ''
+  Write-Host 'Token for publisering i FORNYERENS konto. Siden åpnes nå: Create Token → Custom token → navn token-rotator-deploy,'
+  Write-Host 'Permissions: Account · Workers Scripts · Edit og Account · Workers KV Storage · Edit, TTL 1 dag.'
+  Start-Process "https://dash.cloudflare.com/$rot/api-tokens"
+  $env:CLOUDFLARE_API_TOKEN = Read-Secret 'Tokenet for fornyerens konto'
+  if (-not $env:CLOUDFLARE_API_TOKEN) { throw 'Tokenet kan ikke være tomt.' }
+}
+try {
+  $null = Invoke-RestMethod -Uri "https://api.cloudflare.com/client/v4/accounts/$rot/tokens/verify" -Headers @{ Authorization = "Bearer $env:CLOUDFLARE_API_TOKEN" }
+} catch { throw 'Tokenet for fornyerens konto virker ikke. Er det laget i fornyerens konto (ikke hovedkontoen), som Account API Token?' }
 
 # 2. KV-lageret og publiseringen. Den ekte id-en står bare i den lokale kopien av oppsettet.
 $title = 'token-rotator-state'
@@ -179,5 +190,7 @@ if ($have -notcontains 'REPORT_KEY') {
   & gh workflow run worker.yml --repo "$Org/status" --ref main | Out-Null
 }
 Write-Host ''
+$env:CLOUDFLARE_API_TOKEN = $null
+Write-Host 'Du kan slette token-rotator-deploy i fornyerens konto nå. Lag et nytt neste gang du publiserer.'
 Write-Host 'Ferdig. Fornyeren kjører hver natt kl. 03:17 UTC og melder til Status (Avansert › Avhengigheter).'
 Write-Host 'Du får e-post bare hvis den feiler, eller ikke har kjørt på to døgn.'
