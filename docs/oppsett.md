@@ -1,6 +1,7 @@
 # Oppsettet én gang
 
-Gjøres av eieren på PC-en, i Windows PowerShell (ikke ISE). Nesten alt er kommandoer. Det som må klikkes, er å lage
+Gjøres av eieren på PC-en, i Windows PowerShell (ikke ISE). Windows stopper `npm` og `npx` som PowerShell-skript, så
+bruk `npm.cmd` og `npx.cmd` utenfor skriptet. Nesten alt er kommandoer. Det som må klikkes, er å lage
 kontoen, ett token og å trykke «Create» og «Install» for GitHub-appen. Ingen verdier limes inn i noe annet enn
 skriptet, og skriptet viser dem aldri.
 
@@ -18,7 +19,7 @@ Når koden er slått sammen og repoet står i `github.json` i operations:
 ```powershell
 cd D:\git\hofstadnet\operations; git pull
 node scripts/apply-settings.mjs --repo token-rotator --apply
-cd D:\git\hofstadnet; gh repo clone hofstadnet/token-rotator; cd token-rotator; npm ci
+cd D:\git\hofstadnet; gh repo clone hofstadnet/token-rotator; cd token-rotator; npm.cmd ci
 ```
 
 ## 2. Fornyerens egen Cloudflare-konto (klikk)
@@ -34,8 +35,9 @@ to-trinns innlogging på Cloudflare-brukeren (My Profile → Authentication), fo
 ## 3. Kjør skriptet
 
 ```powershell
-npx wrangler login
-powershell -ExecutionPolicy Bypass -File scripts\setup.ps1 -AccountId <id-en fra punkt 2> -ZoneId <Zone ID for hofstad.net>
+npx.cmd wrangler login
+powershell -ExecutionPolicy Bypass -File scripts\setup.ps1 -AccountId KONTO-ID -ZoneId SONE-ID
+# bytt KONTO-ID med id-en fra punkt 2 og SONE-ID med Zone ID for hofstad.net
 ```
 
 `wrangler login` åpner nettleseren én gang. Skriptet gjør resten og stopper bare for dette:
