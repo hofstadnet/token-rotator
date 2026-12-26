@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
   Setter opp og publiserer fornyeren i dens egen Cloudflare-konto. Kjøres av eieren fra PC-en, aldri i Actions.
 
