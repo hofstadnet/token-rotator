@@ -26,6 +26,8 @@ const iso = (t) => new Date(t).toISOString().replace(/\.\d{3}Z$/, 'Z');
 const date = (s) => (s ? String(s).slice(0, 10) : null);
 
 /** Bygger policyene for Cloudflare fra lista: rettighetene slås opp etter navn og ressurstype. */
+const policyIds = (ps) => [...new Set((ps || []).flatMap((p) => (p.permission_groups || []).map((g) => g.id)))].sort().join(',');
+
 export function buildPolicies(t, { groups, account, zoneId, bucket }) {
   const resources = {
     account: { [`com.cloudflare.api.account.${account}`]: '*' },
@@ -109,6 +111,14 @@ export async function run(spec, env, deps) {
     const need = !current || left == null || left < renewDaysOf(spec, t) || st.retry;
     const row = { name: t.name, repo: t.repo, expires: date(current?.expires_on), days_left: left, result: need ? 'due' : 'ok' };
     report.tokens.push(row);
+    // Rettighetene sjekkes hver natt, ikke bare når tokenet skal fornyes, så en feil i lista meldes måneder før
+    if (!need && current && !t.allow_rights_change) {
+      try {
+        if (policyIds(current.policies) !== policyIds(buildPolicies(t, { groups, account, zoneId, bucket: spec.bucket }))) {
+          fail(`${t.name}: rettighetene i lista er ulike dem tokenet har i dag, og det blir ikke fornyet før lista er rettet`);
+        }
+      } catch (e) { fail(`${t.name}: ${e.message}`); }
+    }
     if (!need || mode === 'plan') { if (need) row.result = 'planned'; state.tokens[t.name] = st; continue; }
 
     let made = null;
@@ -118,8 +128,7 @@ export async function run(spec, env, deps) {
       // Har tokenet i dag andre rettigheter enn lista, fornyes det ikke: da er lista feil, eller noen har endret
       // tokenet for hånd. allow_rights_change i lista godtar endringen én gang, med vilje.
       if (current && !t.allow_rights_change) {
-        const ids = (ps) => [...new Set((ps || []).flatMap((p) => (p.permission_groups || []).map((g) => g.id)))].sort().join(',');
-        if (ids(current.policies) !== ids(policies)) throw new Error('rettighetene i lista er ulike dem tokenet har i dag, så det fornyes ikke (rett tokens.json, eller sett allow_rights_change)');
+        if (policyIds(current.policies) !== policyIds(policies)) throw new Error('rettighetene i lista er ulike dem tokenet har i dag, så det fornyes ikke (rett tokens.json, eller sett allow_rights_change)');
       }
       const expiresOn = iso(now + daysOf(spec, t) * DAY);
       made = (await api.call('POST', `/accounts/${account}/tokens`, { name: t.name, policies, expires_on: expiresOn })).result;
