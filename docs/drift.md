@@ -30,7 +30,8 @@ Lag et nytt oppstartstoken (oppsett punkt 3) og kjør `scripts\setup.ps1 -NewBoo
 Vanlige feil:
 
 - *rettigheten «…» finnes ikke i Cloudflare*: navnet i `tokens.json` er feil eller endret hos Cloudflare.
-- *rettighetene i lista er ulike dem tokenet har i dag*: tokenet er endret for hånd, eller lista er feil.
+- *rettighetene i lista er ulike dem tokenet har i dag*: tokenet er endret for hånd, eller lista er feil. Meldes hver
+  natt til det er rettet, også om det er lenge til fornyingen.
 - *får ikke svar på …*: det nye tokenet har ikke rettighetene jobben trenger. Det nye er slettet, det gamle virker.
 - *GitHub … 403/404*: appen mangler på repoet, eller miljøet finnes ikke.
 

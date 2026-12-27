@@ -148,3 +148,13 @@ test('et eksisterende token med samme rettigheter tas over, og det gamle slettes
   await run({ ...SPEC, tokens: [SPEC.tokens[0]] }, envFor(cfx), deps(cfx, gh, kv, NOW + 83 * DAY));
   assert.equal(cfx.tokens.has(old.id), false);
 });
+
+test('ulike rettigheter meldes hver natt, også når det er lenge til fornyingen', async () => {
+  const cfx = fakeCf({ now: NOW }); const gh = fakeGh(); const kv = memKv();
+  const old = cfx.mk('demo-deploy', [{ effect: 'allow', resources: {}, permission_groups: [{ id: 'g-scripts' }, { id: 'g-d1r' }] }], new Date(NOW + 200 * DAY).toISOString());
+  const r = await run({ ...SPEC, tokens: [SPEC.tokens[0]] }, envFor(cfx), deps(cfx, gh, kv));
+  assert.equal(r.tokens[0].result, 'ok');
+  assert.equal(r.ok, false);
+  assert.match(r.problems[0], /^demo-deploy: rettighetene i lista er ulike/);
+  assert.deepEqual(named(cfx, 'demo-deploy').map((t) => t.id), [old.id]);
+});
