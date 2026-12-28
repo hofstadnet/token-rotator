@@ -31,7 +31,8 @@ Vanlige feil:
 
 - *rettigheten «…» finnes ikke i Cloudflare*: navnet i `tokens.json` er feil eller endret hos Cloudflare.
 - *rettighetene i lista er ulike dem tokenet har i dag*: tokenet er endret for hånd, eller lista er feil. Meldes hver
-  natt til det er rettet, også om det er lenge til fornyingen.
+  natt til det er rettet, også om det er lenge til fornyingen. Rapporten sier hvilke rettigheter tokenet har i dag som
+  ikke står i lista, og omvendt (bare navnene), så lista kan rettes uten å åpne dashbordet.
 - *får ikke svar på …*: det nye tokenet har ikke rettighetene jobben trenger. Det nye er slettet, det gamle virker.
 - *GitHub … 403/404*: appen mangler på repoet, eller miljøet finnes ikke.
 

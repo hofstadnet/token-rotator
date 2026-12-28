@@ -156,5 +156,7 @@ test('ulike rettigheter meldes hver natt, også når det er lenge til fornyingen
   assert.equal(r.tokens[0].result, 'ok');
   assert.equal(r.ok, false);
   assert.match(r.problems[0], /^demo-deploy: rettighetene i lista er ulike/);
+  assert.ok(r.problems.some((p) => /^demo-deploy har i dag, men ikke i lista: \S/.test(p)), r.problems.join(' | '));
+  assert.ok(r.problems.every((p) => !/[0-9a-f]{20,}/.test(p) && !p.includes('g-')), 'bare navn, ingen id-er');
   assert.deepEqual(named(cfx, 'demo-deploy').map((t) => t.id), [old.id]);
 });

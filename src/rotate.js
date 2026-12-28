@@ -114,8 +114,18 @@ export async function run(spec, env, deps) {
     // Rettighetene sjekkes hver natt, ikke bare når tokenet skal fornyes, så en feil i lista meldes måneder før
     if (!need && current && !t.allow_rights_change) {
       try {
-        if (policyIds(current.policies) !== policyIds(buildPolicies(t, { groups, account, zoneId, bucket: spec.bucket }))) {
+        const want = buildPolicies(t, { groups, account, zoneId, bucket: spec.bucket });
+        if (policyIds(current.policies) !== policyIds(want)) {
           fail(`${t.name}: rettighetene i lista er ulike dem tokenet har i dag, og det blir ikke fornyet før lista er rettet`);
+          // Bare navnene på rettighetene, så lista kan rettes uten å se på tokenet i dashbordet
+          const nameOf = (g) => g.name || groups.find((x) => x.id === g.id)?.name || 'ukjent rettighet';
+          const names = (ps) => new Map((ps || []).flatMap((x) => x.permission_groups || []).map((g) => [g.id, nameOf(g)]));
+          const have = names(current.policies);
+          const listed = names(want);
+          const onlyHave = [...have].filter(([id]) => !listed.has(id)).map(([, n]) => n);
+          const onlyList = [...listed].filter(([id]) => !have.has(id)).map(([, n]) => n);
+          if (onlyHave.length) fail(`${t.name} har i dag, men ikke i lista: ${onlyHave.join(', ')}`);
+          if (onlyList.length) fail(`${t.name} har i lista, men ikke i dag: ${onlyList.join(', ')}`);
         }
       } catch (e) { fail(`${t.name}: ${e.message}`); }
     }
