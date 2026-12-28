@@ -21,7 +21,8 @@ flowchart LR
 3. Verdien legges i hemmelighetene i miljøene. Den finnes bare i minnet under kjøringen.
 4. Det gamle slettes først 7 dager etter at alle hemmelighetene er skrevet, så jobber som har startet, får gå ferdig,
    og bare når det ikke er brukt de siste to dagene. Brukes det fortsatt (en Worker som ikke er publisert på nytt),
-   står det, og rapporten sier fra.
+   står det, og rapporten sier fra. «Brukt» regnes fra da akkurat det tokenet ble erstattet, så to fornyinger på rad
+   ikke sammenligner med feil generasjon.
 5. Har tokenet i dag andre rettigheter enn lista, fornyes det ikke, og du får varsel. Det sjekkes hver natt, ikke bare
    når tokenet skal fornyes, så en feil i lista oppdages med en gang.
 

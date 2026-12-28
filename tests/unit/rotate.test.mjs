@@ -206,6 +206,20 @@ test('et gammelt token som fortsatt brukes etter overlappen, slettes ikke, og ra
   assert.ok(!r.problems.some((p) => /fortsatt i bruk/.test(p)));
 });
 
+test('to fornyinger på rad: det eldste sammenlignes med når det selv ble erstattet, ikke med den siste fornyingen (F17)', async () => {
+  const cfx = fakeCf({ now: NOW }); const gh = fakeGh(); const kv = memKv();
+  await run(SPEC, envFor(cfx), deps(cfx, gh, kv));
+  const first = named(cfx, 'demo-deploy')[0];
+  await run(SPEC, envFor(cfx), deps(cfx, gh, kv, NOW + 31 * DAY)); // første fornying: first erstattes
+  // first brukes fortsatt (forbrukeren er ikke publisert på nytt), og så fornyes det igjen (prøve) før overlappen er over
+  first.last_used_on = new Date(NOW + 37.5 * DAY).toISOString();
+  const again = { ...SPEC, tokens: [{ ...SPEC.tokens[0], renew_test: 'to-pa-rad' }] };
+  await run(again, envFor(cfx), deps(cfx, gh, kv, NOW + 37.8 * DAY));
+  const r = await run(again, envFor(cfx), deps(cfx, gh, kv, NOW + 38.1 * DAY));
+  assert.ok(cfx.tokens.has(first.id), 'det eldste står, fordi det er brukt etter at det ble erstattet');
+  assert.ok(r.problems.some((p) => /fortsatt i bruk etter overlappen/.test(p)));
+});
+
 test('renew_test fornyer én gang med en gang, og ikke igjen neste natt', async () => {
   const cfx = fakeCf({ now: NOW }); const gh = fakeGh(); const kv = memKv();
   const old = cfx.mk('demo-deploy', [{ effect: 'allow', resources: {}, permission_groups: [{ id: 'g-scripts' }] }, { effect: 'allow', resources: {}, permission_groups: [{ id: 'g-routes' }] }], new Date(NOW + 200 * DAY).toISOString());
