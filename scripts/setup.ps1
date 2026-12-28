@@ -208,7 +208,11 @@ if ($NewAppKey -or $have -notcontains 'GH_APP_KEY') {
 }
 # STATE_KEY byttes aldri her: da kan ikke fornyeren lese sitt eget token lenger
 if ($have -notcontains 'STATE_KEY') { Set-WorkerSecret 'STATE_KEY' (New-RandomB64 32) }
-if ($have -notcontains 'REPORT_KEY') {
+# Nøkkelen for rapportene må finnes begge steder. Stoppet en tidligere kjøring etter at den ble lagret i Workeren, men
+# før status fikk den, lages et nytt par, så en ny kjøring reparerer oppsettet i stedet for å hoppe over det.
+$inStatus = @(& gh secret list --repo "$Org/status" --env production --json name --jq '.[].name' 2>$null) -contains 'ROTATION_REPORT_KEY'
+if ($LASTEXITCODE -ne 0) { throw 'Fikk ikke lest hemmelighetene i status (gh secret list). Kjør gh auth login som eier og prøv igjen.' }
+if ($have -notcontains 'REPORT_KEY' -or -not $inStatus) {
   $rk = New-RandomB64 32
   Set-WorkerSecret 'REPORT_KEY' $rk
   $rk | & gh secret set ROTATION_REPORT_KEY --repo "$Org/status" --env production | Out-Null

@@ -63,7 +63,9 @@ Skriptet gjør resten og stopper bare for dette:
    https://github.com/organizations/hofstadnet/settings/installations → HofstadNET Token Rotator → Configure.
 
 Resten gjør skriptet selv: KV-lageret, publiseringen, hemmelighetene, nøkkelen for rapportene i status og ny
-publisering av statussiden.
+publisering av statussiden. Stoppet en kjøring halvveis, reparerer en ny kjøring det som mangler: finnes ikke
+`ROTATION_REPORT_KEY` i miljøet `production` i status, lages et nytt nøkkelpar for rapportene. Appen og hemmeligheten står
+i `github.json` i operations, så den ukentlige kontrollen der sier fra om en av dem mangler.
 
 ## 4. Første natt
 

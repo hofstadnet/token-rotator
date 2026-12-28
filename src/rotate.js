@@ -169,7 +169,9 @@ export async function run(spec, env, deps) {
       // Alt er skrevet: de andre med samme navn slettes etter overlappen
       const deleteAfter = iso(now + spec.defaults.overlap_days * DAY);
       const pending = new Map((st.pending || []).map((p) => [p.id, p]));
-      for (const x of all.filter((y) => y.name === t.name && y.id !== made.id)) if (!pending.has(x.id)) pending.set(x.id, { id: x.id, delete_after: deleteAfter });
+      // since: når tokenet ble erstattet. Brukes det etter det, har noe ikke tatt i bruk det nye (sjekken under). Hver
+      // generasjon har sitt eget tidspunkt, så to fornyinger på rad sammenligner ikke med feil generasjon.
+      for (const x of all.filter((y) => y.name === t.name && y.id !== made.id)) if (!pending.has(x.id)) pending.set(x.id, { id: x.id, delete_after: deleteAfter, since: iso(now) });
       state.tokens[t.name] = { current: { id: made.id, expires: expiresOn, renewed: iso(now) }, pending: [...pending.values()], ...(t.renew_test ? { renew_test: t.renew_test } : {}) };
       Object.assign(row, { expires: date(expiresOn), days_left: daysOf(spec, t), result: 'renewed' });
       log('rotation.renewed', { token: t.name });
@@ -201,7 +203,7 @@ export async function run(spec, env, deps) {
         // Brukes det gamle fortsatt etter overlappen, har ikke alle tatt i bruk det nye (for eksempel en Worker som får
         // verdien først ved neste publisering). Da slettes det ikke, og rapporten sier fra mens det gamle ennå virker.
         const used = Date.parse(tok.last_used_on || '');
-        if (Number.isFinite(used) && used > now - IN_USE_DAYS * DAY && used > Date.parse(st.current?.renewed || 0)) {
+        if (Number.isFinite(used) && used > now - IN_USE_DAYS * DAY && used > Date.parse(p.since || st.current?.renewed || 0)) {
           keep.push(p);
           fail(`${t.name}: det gamle tokenet er fortsatt i bruk etter overlappen, så det slettes ikke. Publiser ${t.repo} på nytt, så det nye tas i bruk`);
           continue;
