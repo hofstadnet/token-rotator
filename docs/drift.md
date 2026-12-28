@@ -50,3 +50,9 @@ Vanlige feil:
 3. Når den er slått sammen: `scripts\setup.ps1` fra PC-en. Lista er bygd inn i Workeren, så den endres bare ved
    publisering.
 4. Er repoet nytt: legg det til i installasjonen av GitHub-appen.
+
+## Prøve fornyingen
+
+Sett `"renew_test": "<kort navn>"` på et token i `tokens.json` og publiser. Neste natt fornyes det én gang, uansett
+hvor lenge det er igjen, og navnet lagres i tilstanden, så det skjer ikke igjen før du setter et nytt navn. Det gamle
+slettes etter overlappen som vanlig. Kjør så jobben som bruker tokenet, og se at den blir grønn.
