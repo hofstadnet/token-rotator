@@ -125,7 +125,9 @@ export async function run(spec, env, deps) {
     const current = same.find((x) => x.id === st.current?.id) || same.slice().sort((a, b) => Date.parse(b.issued_on || 0) - Date.parse(a.issued_on || 0))[0];
     const exp = current?.expires_on ? Date.parse(current.expires_on) : NaN;
     const left = Number.isFinite(exp) ? Math.floor((exp - now) / DAY) : null;
-    const need = !current || left == null || left < renewDaysOf(spec, t) || st.retry;
+    // renew_test: fornyes én gang med en gang, som en prøve. Verdien lagres når det er gjort, så det skjer ikke igjen.
+    const test = t.renew_test && st.renew_test !== t.renew_test;
+    const need = !current || left == null || left < renewDaysOf(spec, t) || st.retry || test;
     const row = { name: t.name, repo: t.repo, expires: date(current?.expires_on), days_left: left, result: need ? 'due' : 'ok' };
     report.tokens.push(row);
     // Rettighetene sjekkes hver natt, ikke bare når tokenet skal fornyes, så en feil i lista meldes måneder før
@@ -168,7 +170,7 @@ export async function run(spec, env, deps) {
       const deleteAfter = iso(now + spec.defaults.overlap_days * DAY);
       const pending = new Map((st.pending || []).map((p) => [p.id, p]));
       for (const x of all.filter((y) => y.name === t.name && y.id !== made.id)) if (!pending.has(x.id)) pending.set(x.id, { id: x.id, delete_after: deleteAfter });
-      state.tokens[t.name] = { current: { id: made.id, expires: expiresOn, renewed: iso(now) }, pending: [...pending.values()] };
+      state.tokens[t.name] = { current: { id: made.id, expires: expiresOn, renewed: iso(now) }, pending: [...pending.values()], ...(t.renew_test ? { renew_test: t.renew_test } : {}) };
       Object.assign(row, { expires: date(expiresOn), days_left: daysOf(spec, t), result: 'renewed' });
       log('rotation.renewed', { token: t.name });
     } catch (e) {

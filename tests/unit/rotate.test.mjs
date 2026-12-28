@@ -205,3 +205,17 @@ test('et gammelt token som fortsatt brukes etter overlappen, slettes ikke, og ra
   assert.ok(!cfx.tokens.has(first.id), 'det gamle er slettet');
   assert.ok(!r.problems.some((p) => /fortsatt i bruk/.test(p)));
 });
+
+test('renew_test fornyer én gang med en gang, og ikke igjen neste natt', async () => {
+  const cfx = fakeCf({ now: NOW }); const gh = fakeGh(); const kv = memKv();
+  const old = cfx.mk('demo-deploy', [{ effect: 'allow', resources: {}, permission_groups: [{ id: 'g-scripts' }] }, { effect: 'allow', resources: {}, permission_groups: [{ id: 'g-routes' }] }], new Date(NOW + 200 * DAY).toISOString());
+  const spec = { ...SPEC, tokens: [{ ...SPEC.tokens[0], renew_test: 'prove-1' }] };
+  validateSpec(spec);
+  const r = await run(spec, envFor(cfx), deps(cfx, gh, kv));
+  assert.equal(r.tokens[0].result, 'renewed');
+  const r2 = await run(spec, envFor(cfx), deps(cfx, gh, kv, NOW + DAY));
+  assert.equal(r2.tokens[0].result, 'ok');
+  assert.equal(cfx.tokens.has(old.id), true, 'det gamle står til overlappen er over');
+  await run(spec, envFor(cfx), deps(cfx, gh, kv, NOW + 8 * DAY));
+  assert.equal(cfx.tokens.has(old.id), false);
+});

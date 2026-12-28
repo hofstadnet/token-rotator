@@ -42,6 +42,7 @@ export function validateSpec(spec) {
     if (typeof t.repo !== 'string' || !REPO.test(t.repo)) err(`${n}: repo mangler`);
     if (t.days != null && (!Number.isInteger(t.days) || t.days < 7 || t.days > MAX_DAYS)) err(`${n}: days må være 7–${MAX_DAYS}`);
     if (t.renew_days != null && (!Number.isInteger(t.renew_days) || t.renew_days >= (t.days ?? d.days))) err(`${n}: renew_days må være mindre enn days`);
+    if (t.renew_test != null && (typeof t.renew_test !== 'string' || !/^[a-z0-9-]{1,40}$/.test(t.renew_test))) err(`${n}: renew_test er en kort tekst (a-z, 0-9, -)`);
     if (t.allow_rights_change != null && typeof t.allow_rights_change !== 'boolean') err(`${n}: allow_rights_change er true eller false`);
     if (!Array.isArray(t.policies) || !t.policies.length) err(`${n}: policies mangler`);
     for (const p of t.policies || []) {
