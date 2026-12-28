@@ -160,3 +160,48 @@ test('ulike rettigheter meldes hver natt, også når det er lenge til fornyingen
   assert.ok(r.problems.every((p) => !/[0-9a-f]{20,}/.test(p) && !p.includes('g-')), 'bare navn, ingen id-er');
   assert.deepEqual(named(cfx, 'demo-deploy').map((t) => t.id), [old.id]);
 });
+
+test('virker ikke tokenet i KV, tar et nytt oppstartstoken over, og tilstanden for de andre står (T19)', async () => {
+  const cfx = fakeCf({ now: NOW, selfDaysLeft: 50 }); const gh = fakeGh(); const kv = memKv();
+  await run(SPEC, envFor(cfx), deps(cfx, gh, kv)); // egenrotasjon: det nye ligger i KV, oppstartstokenet er slettet
+  const before = JSON.parse(kv.m.get('state/v1')).tokens;
+  // Tokenet i KV blir ugyldig, og eieren lager et nytt oppstartstoken med setup.ps1
+  for (const t of named(cfx, 'token-rotator')) cfx.tokens.delete(t.id);
+  const boot = cfx.mk('token-rotator', [{ effect: 'allow', resources: { [`com.cloudflare.api.account.${ACCOUNT}`]: '*' }, permission_groups: [{ id: 'g-self', name: 'Account API Tokens Write' }] }], new Date(NOW + 80 * DAY).toISOString());
+  const env = { ...envFor(cfx), BOOT_TOKEN: boot.value };
+  const r = await run(SPEC, env, deps(cfx, gh, kv, NOW + DAY));
+  assert.equal(r.ok, true, r.problems.join());
+  assert.match(r.problems[0], /oppstartstokenet \(BOOT_TOKEN\) er tatt i bruk/);
+  assert.deepEqual(Object.keys(JSON.parse(kv.m.get('state/v1')).tokens), Object.keys(before), 'tilstanden for tokenene er der');
+  // Neste natt brukes det fra KV, som nå er oppstartstokenet, uten melding
+  const r2 = await run(SPEC, { ...env, BOOT_TOKEN: undefined }, deps(cfx, gh, kv, NOW + 2 * DAY));
+  assert.equal(r2.ok, true, r2.problems.join());
+  assert.deepEqual(r2.problems, []);
+});
+
+test('et oppstartstoken med for mange rettigheter tas ikke i bruk når KV svikter', async () => {
+  const cfx = fakeCf({ now: NOW, selfDaysLeft: 50 }); const gh = fakeGh(); const kv = memKv();
+  await run(SPEC, envFor(cfx), deps(cfx, gh, kv));
+  for (const t of named(cfx, 'token-rotator')) cfx.tokens.delete(t.id);
+  const wide = cfx.mk('token-rotator', [{ effect: 'allow', resources: { [`com.cloudflare.api.account.${ACCOUNT}`]: '*' }, permission_groups: [{ id: 'g-self' }, { id: 'g-dns' }] }], new Date(NOW + 80 * DAY).toISOString());
+  const r = await run(SPEC, { ...envFor(cfx), BOOT_TOKEN: wide.value }, deps(cfx, gh, kv, NOW + DAY));
+  assert.equal(r.ok, false);
+  assert.match(r.problems[0], /flere rettigheter/);
+});
+
+test('et gammelt token som fortsatt brukes etter overlappen, slettes ikke, og rapporten sier fra (T18)', async () => {
+  const cfx = fakeCf({ now: NOW }); const gh = fakeGh(); const kv = memKv();
+  await run(SPEC, envFor(cfx), deps(cfx, gh, kv));
+  const first = named(cfx, 'demo-deploy')[0];
+  await run(SPEC, envFor(cfx), deps(cfx, gh, kv, NOW + 31 * DAY)); // dag 0: fornyet
+  // Forbrukeren er ikke publisert på nytt og bruker det gamle på dag 7
+  first.last_used_on = new Date(NOW + 38 * DAY).toISOString();
+  let r = await run(SPEC, envFor(cfx), deps(cfx, gh, kv, NOW + 38.1 * DAY)); // dag 7
+  assert.ok(cfx.tokens.has(first.id), 'det gamle står');
+  assert.equal(r.ok, false);
+  assert.ok(r.problems.some((p) => /fortsatt i bruk etter overlappen.*Publiser demo/.test(p) && p.length <= 200 && !p.includes(first.id)));
+  // Dag 8: publisert, det gamle er ikke brukt på to dager, og slettes
+  r = await run(SPEC, envFor(cfx), deps(cfx, gh, kv, NOW + 40.2 * DAY));
+  assert.ok(!cfx.tokens.has(first.id), 'det gamle er slettet');
+  assert.ok(!r.problems.some((p) => /fortsatt i bruk/.test(p)));
+});

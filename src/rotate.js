@@ -20,6 +20,8 @@ export const DAY = 864e5;
 export const SELF_DAYS = 90;
 export const SELF_RENEW_DAYS = 60;
 export const SELF_GROUP = /^Account API Tokens (Write|Edit)$/;
+/** Et gammelt token som er brukt så nylig (last_used_on), regnes som i bruk og slettes ikke etter overlappen. */
+export const IN_USE_DAYS = 2;
 const MAX_RUNS = 30;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const iso = (t) => new Date(t).toISOString().replace(/\.\d{3}Z$/, 'Z');
@@ -80,26 +82,41 @@ export async function run(spec, env, deps) {
   const zoneId = env.ZONE_ID;
   const state = await loadState(deps.kv);
 
-  // Fornyerens eget token: det siste den laget selv, ellers oppstartstokenet
-  let selfValue = null;
-  try { selfValue = await loadSelf(deps.kv, env.STATE_KEY); } catch { fail('kunne ikke lese fornyerens eget token i KV'); return report; }
-  selfValue ||= env.BOOT_TOKEN;
-  if (!selfValue) { fail('mangler fornyerens token (BOOT_TOKEN)'); return report; }
-  const api = cfClient(selfValue, { fetch: deps.fetch });
+  // Fornyerens eget token: det siste den laget selv (KV), ellers oppstartstokenet. Virker ikke det i KV (utløpt eller
+  // slettet), prøves oppstartstokenet, så et nytt BOOT_TOKEN fra setup.ps1 tar over. Det tas bare i bruk når det er
+  // verifisert og bare har «Account API Tokens Write», og lagres da i KV. Tilstanden for de andre tokenene står urørt.
+  let stored = null;
+  try { stored = await loadSelf(deps.kv, env.STATE_KEY); } catch { fail('kunne ikke lese fornyerens eget token i KV'); return report; }
+  const candidates = [...new Set([stored, env.BOOT_TOKEN].filter(Boolean))];
+  if (!candidates.length) { fail('mangler fornyerens token (BOOT_TOKEN)'); return report; }
 
-  let self, groups, all;
-  try {
-    const v = (await api.get(`/accounts/${account}/tokens/verify`)).result;
-    self = (await api.get(`/accounts/${account}/tokens/${v.id}`)).result;
-    groups = (await api.get(`/accounts/${account}/tokens/permission_groups`)).result || [];
-    const nameOf = (g) => g.name || groups.find((x) => x.id === g.id)?.name || '';
-    const extra = (self.policies || []).flatMap((p) => p.permission_groups || []).filter((g) => !SELF_GROUP.test(nameOf(g)));
-    if (extra.length || !(self.policies || []).length) {
-      fail('fornyerens token har flere rettigheter enn «Account API Tokens Write», så fornyeren stopper');
-      return report;
-    }
-    all = await api.all(`/accounts/${account}/tokens`);
-  } catch (e) { fail(`kunne ikke lese tokenene i Cloudflare: ${e.message}`); return report; }
+  let api, self, groups, all, selfValue;
+  let lastError = null;
+  for (const value of candidates) {
+    const c = cfClient(value, { fetch: deps.fetch });
+    try {
+      const v = (await c.get(`/accounts/${account}/tokens/verify`)).result;
+      const me = (await c.get(`/accounts/${account}/tokens/${v.id}`)).result;
+      const gs = (await c.get(`/accounts/${account}/tokens/permission_groups`)).result || [];
+      const nameOf = (g) => g.name || gs.find((x) => x.id === g.id)?.name || '';
+      const extra = (me.policies || []).flatMap((p) => p.permission_groups || []).filter((g) => !SELF_GROUP.test(nameOf(g)));
+      if (extra.length || !(me.policies || []).length) { lastError = 'rights'; continue; }
+      all = await c.all(`/accounts/${account}/tokens`);
+      [api, self, groups, selfValue] = [c, me, gs, value];
+      break;
+    } catch (e) { lastError = e; }
+  }
+  if (!api) {
+    if (lastError === 'rights') fail('fornyerens token har flere rettigheter enn «Account API Tokens Write», så fornyeren stopper');
+    else fail(`kunne ikke lese tokenene i Cloudflare: ${lastError?.message || 'ukjent feil'}`);
+    return report;
+  }
+  if (stored && selfValue !== stored) {
+    // Tokenet i KV virket ikke. Oppstartstokenet tar over, også neste natt
+    report.problems.push('fornyerens token i KV virket ikke, så oppstartstokenet (BOOT_TOKEN) er tatt i bruk');
+    log('rotation.self_from_boot', {});
+    if (mode === 'on') { try { await saveSelf(deps.kv, env.STATE_KEY, selfValue); } catch { fail('kunne ikke lagre oppstartstokenet i KV'); } }
+  }
   report.self = { expires: date(self.expires_on) };
 
   for (const t of spec.tokens) {
@@ -179,6 +196,14 @@ export async function run(spec, env, deps) {
         const tok = all.find((x) => x.id === p.id);
         if (!tok) continue;
         if (tok.name !== t.name || Date.parse(p.delete_after) > now) { keep.push(p); continue; }
+        // Brukes det gamle fortsatt etter overlappen, har ikke alle tatt i bruk det nye (for eksempel en Worker som får
+        // verdien først ved neste publisering). Da slettes det ikke, og rapporten sier fra mens det gamle ennå virker.
+        const used = Date.parse(tok.last_used_on || '');
+        if (Number.isFinite(used) && used > now - IN_USE_DAYS * DAY && used > Date.parse(st.current?.renewed || 0)) {
+          keep.push(p);
+          fail(`${t.name}: det gamle tokenet er fortsatt i bruk etter overlappen, så det slettes ikke. Publiser ${t.repo} på nytt, så det nye tas i bruk`);
+          continue;
+        }
         try { await api.call('DELETE', `/accounts/${account}/tokens/${p.id}`); log('rotation.deleted', { token: t.name }); } catch (e) { keep.push(p); fail(`${t.name}: kunne ikke slette det gamle (${e.status || 'feil'})`); }
       }
       st.pending = keep;

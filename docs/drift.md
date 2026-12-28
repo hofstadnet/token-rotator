@@ -17,7 +17,9 @@ går ut.
 ## Slå på igjen
 
 Lag et nytt oppstartstoken (oppsett punkt 3) og kjør `scripts\setup.ps1 -NewBootToken`. En ny appnøkkel:
-`-NewAppKey`.
+`-NewAppKey`. Virker ikke fornyerens eget token i KV lenger (utløpt eller slettet), prøver fornyeren oppstartstokenet
+neste natt. Har det bare «Account API Tokens Write», tas det i bruk og lagres i KV. Tilstanden for de andre tokenene
+står, og rapporten sier at oppstartstokenet er tatt i bruk.
 
 ## Når du får e-post
 
@@ -35,6 +37,10 @@ Vanlige feil:
   ikke står i lista, og omvendt (bare navnene), så lista kan rettes uten å åpne dashbordet.
 - *får ikke svar på …*: det nye tokenet har ikke rettighetene jobben trenger. Det nye er slettet, det gamle virker.
 - *GitHub … 403/404*: appen mangler på repoet, eller miljøet finnes ikke.
+- *det gamle tokenet er fortsatt i bruk etter overlappen*: noe bruker fortsatt den gamle verdien (`last_used_on` hos
+  Cloudflare de siste to dagene), for eksempel en Worker som får hemmeligheten først når den publiseres. Det gamle slettes
+  ikke før det er ubrukt i to dager. Publiser repoet som står i meldingen (Run workflow), så tar det det nye i bruk.
+  Det gamle virker til det går ut, rundt tre uker etter fornyingen.
 
 ## Legge til eller endre et token
 
