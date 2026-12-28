@@ -19,7 +19,9 @@ flowchart LR
    dagers levetid.
 2. Det nye må få svar på kallene i `check`, ellers slettes det, og det gamle står urørt.
 3. Verdien legges i hemmelighetene i miljøene. Den finnes bare i minnet under kjøringen.
-4. Det gamle slettes først 7 dager etter at alle hemmelighetene er skrevet, så jobber som har startet, får gå ferdig.
+4. Det gamle slettes først 7 dager etter at alle hemmelighetene er skrevet, så jobber som har startet, får gå ferdig,
+   og bare når det ikke er brukt de siste to dagene. Brukes det fortsatt (en Worker som ikke er publisert på nytt),
+   står det, og rapporten sier fra.
 5. Har tokenet i dag andre rettigheter enn lista, fornyes det ikke, og du får varsel. Det sjekkes hver natt, ikke bare
    når tokenet skal fornyes, så en feil i lista oppdages med en gang.
 
