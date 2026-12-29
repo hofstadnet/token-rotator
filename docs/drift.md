@@ -51,8 +51,28 @@ Vanlige feil:
    publisering.
 4. Er repoet nytt: legg det til i installasjonen av GitHub-appen.
 
+### Rettigheter per Worker
+
+Publiseringstokenene har scope `workers`: rettigheten *Individual Workers Editor* bare for Workers som står i
+`workers`, ikke for hele kontoen. Cloudflare vil ha taggen til Workeren i ressursen, så fornyeren lager et token som
+bare kan lese Workers-lista (`token-rotator-lookup`, høyst en time), slår opp taggene og sletter det igjen. Finnes ikke
+en Worker, lages ikke tokenet. En ny Worker må derfor lages første gang fra PC-en, før den legges i lista.
+
+Workers i `protected` (Konto) kan ikke stå i noen token. Hvert nytt token med scope `workers` prøves mot dem før det
+tas i bruk, og når det dem, slettes det. Lista godtar ingen rettighet som gjelder alle Workers eller alle
+D1-databaser (`Workers Scripts Write`, `Workers Editor`, `D1 Write` og lignende): D1 kan ikke snevres inn til én
+database, så alle tokenene i lista har bare `D1 Read`. Det som må skrive i en database (en ny database, gjenoppretting),
+gjøres fra PC-en.
+
+Publiseringen i repoene oppdaterer ikke egne adresser (custom domains): de er satt opp fra før, og
+rettighetene til dem gjelder hele kontoen. Ny eller endret adresse gjøres fra PC-en med `npx wrangler deploy`.
+
 ## Prøve fornyingen
 
 Sett `"renew_test": "<kort navn>"` på et token i `tokens.json` og publiser. Neste natt fornyes det én gang, uansett
 hvor lenge det er igjen, og navnet lagres i tilstanden, så det skjer ikke igjen før du setter et nytt navn. Det gamle
 slettes etter overlappen som vanlig. Kjør så jobben som bruker tokenet, og se at den blir grønn.
+
+Med `"renew_after": "<annet token>"` venter prøven til det andre tokenet har hatt sin prøve for minst 20 timer
+siden. Da kan én publisering prøve én side først og resten natten etter, når den første er sjekket. Vil du stoppe
+resten, fjern `renew_test` fra dem og publiser før neste natt.

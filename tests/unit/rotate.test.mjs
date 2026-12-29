@@ -233,3 +233,68 @@ test('renew_test fornyer én gang med en gang, og ikke igjen neste natt', async 
   await run(spec, envFor(cfx), deps(cfx, gh, kv, NOW + 8 * DAY));
   assert.equal(cfx.tokens.has(old.id), false);
 });
+
+// Publiseringstokens som bare gjelder egne Workers (scope workers), og som ikke skal nå de beskyttede
+const WSPEC = {
+  ...SPEC,
+  protected: ['konto'],
+  tokens: [{ name: 'demo-deploy', repo: 'demo', check: ['/accounts/{account}/workers/scripts/demo/settings'], policies: [{ scope: 'workers', workers: ['demo', 'demo-jobs'], groups: ['Individual Workers Editor'] }], secrets: [{ env: 'production', name: 'CLOUDFLARE_DEPLOY_TOKEN', from: 'value' }] }],
+};
+
+test('scope workers: tokenet gjelder bare de Workers som står i lista, med taggen nestet under kontoen', async () => {
+  validateSpec(WSPEC);
+  const cfx = fakeCf({ now: NOW }); const gh = fakeGh(); const kv = memKv();
+  const r = await run(WSPEC, envFor(cfx), deps(cfx, gh, kv));
+  assert.equal(r.ok, true, r.problems.join());
+  const t = named(cfx, 'demo-deploy')[0];
+  assert.deepEqual(t.policies[0].resources, { [`com.cloudflare.api.account.${ACCOUNT}`]: { [`com.cloudflare.edge.worker.script.${'c'.repeat(32)}`]: '*', [`com.cloudflare.edge.worker.script.${'d'.repeat(32)}`]: '*' } });
+  assert.deepEqual(t.policies[0].permission_groups, [{ id: 'g-wed' }]);
+  // Oppslagstokenet er slettet igjen, og det prøvde at det nye ikke når den beskyttede
+  assert.equal(named(cfx, 'token-rotator-lookup').length, 0);
+  assert.ok(cfx.calls.some((c) => c.path.endsWith('/workers/scripts/konto/settings') && c.who === 'demo-deploy'));
+});
+
+test('når det nye tokenet den beskyttede Workeren, slettes det, og det gamle står urørt', async () => {
+  const cfx = fakeCf({ now: NOW }); const gh = fakeGh(); const kv = memKv();
+  const spec = { ...WSPEC, tokens: [{ ...WSPEC.tokens[0], policies: [{ ...WSPEC.tokens[0].policies[0], workers: ['demo'] }] }] };
+  // Cloudflare som ser bort fra ressursen og gir tilgang til alle Workers
+  const wide = { ...cfx, fetch: (u, i) => {
+    if (String(u).includes('/workers/scripts/') && cfx.tokens.size) {
+      const t = [...cfx.tokens.values()].find((x) => `Bearer ${x.value}` === i?.headers?.Authorization);
+      if (t?.name === 'demo-deploy') return Promise.resolve(new Response('{"success":true,"result":{}}', { status: 200 }));
+    }
+    return cfx.fetch(u, i);
+  } };
+  const r = await run(spec, envFor(cfx), deps(wide, gh, kv));
+  assert.equal(r.ok, false);
+  assert.match(r.problems.join(), /skal være stengt/);
+  assert.equal(named(cfx, 'demo-deploy').length, 0);
+  assert.equal(gh.written.length, 0);
+});
+
+test('finnes ikke Workeren, lages ikke tokenet', async () => {
+  const cfx = fakeCf({ now: NOW }); const gh = fakeGh(); const kv = memKv();
+  const spec = { ...WSPEC, tokens: [{ ...WSPEC.tokens[0], policies: [{ ...WSPEC.tokens[0].policies[0], workers: ['demo', 'borte'] }] }] };
+  const r = await run(spec, envFor(cfx), deps(cfx, gh, kv));
+  assert.equal(r.ok, false);
+  assert.match(r.problems.join(), /fant ikke Workeren borte/);
+  assert.equal(named(cfx, 'demo-deploy').length, 0);
+  assert.equal(named(cfx, 'token-rotator-lookup').length, 0);
+});
+
+test('renew_after: prøven venter til det andre tokenet har hatt sin prøve for et døgn siden', async () => {
+  const cfx = fakeCf({ now: NOW }); const kv = memKv();
+  const first = { ...WSPEC.tokens[0], name: 'pilot-deploy', secrets: [{ env: 'production', name: 'PILOT_TOKEN', from: 'value' }] };
+  const base = { ...WSPEC, tokens: [first, WSPEC.tokens[0]] };
+  await run(base, envFor(cfx), deps(cfx, fakeGh(), kv));
+  const spec = { ...base, tokens: [{ ...first, renew_test: 'skille' }, { ...WSPEC.tokens[0], renew_test: 'skille', renew_after: 'pilot-deploy' }] };
+  validateSpec(spec);
+  let r = await run(spec, envFor(cfx), deps(cfx, fakeGh(), kv, NOW + 1 * DAY));
+  assert.deepEqual(r.tokens.map((x) => x.result), ['renewed', 'ok']);
+  r = await run(spec, envFor(cfx), deps(cfx, fakeGh(), kv, NOW + 1.5 * DAY));
+  assert.deepEqual(r.tokens.map((x) => x.result), ['ok', 'ok'], 'ikke samme døgn');
+  r = await run(spec, envFor(cfx), deps(cfx, fakeGh(), kv, NOW + 2 * DAY));
+  assert.deepEqual(r.tokens.map((x) => x.result), ['ok', 'renewed']);
+  r = await run(spec, envFor(cfx), deps(cfx, fakeGh(), kv, NOW + 3 * DAY));
+  assert.deepEqual(r.tokens.map((x) => x.result), ['ok', 'ok'], 'bare én gang');
+});

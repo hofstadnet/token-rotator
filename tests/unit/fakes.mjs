@@ -14,12 +14,18 @@ export function memKv() {
 
 export const GROUPS = [
   { id: 'g-self', name: 'Account API Tokens Write', scopes: ['com.cloudflare.api.account'] },
-  { id: 'g-scripts', name: 'Workers Scripts Write', scopes: ['com.cloudflare.api.account'] },
+  { id: 'g-scripts', name: 'Workers Tail Read', scopes: ['com.cloudflare.api.account'] },
   { id: 'g-routes', name: 'Workers Routes Write', scopes: ['com.cloudflare.api.account.zone'] },
   { id: 'g-d1r', name: 'D1 Read', scopes: ['com.cloudflare.api.account'] },
   { id: 'g-r2r', name: 'Workers R2 Storage Bucket Item Read', scopes: ['com.cloudflare.edge.r2.bucket'] },
   { id: 'g-dns', name: 'DNS Write', scopes: ['com.cloudflare.api.account.zone'] },
+  { id: 'g-sread', name: 'Workers Scripts Read', scopes: ['com.cloudflare.api.account'] },
+  { id: 'g-wed', name: 'Individual Workers Editor', scopes: ['com.cloudflare.edge.worker.script'] },
 ];
+/** Workers i det oppdiktede Cloudflare: navn og tag. */
+export const SCRIPTS = [{ id: 'demo', tag: 'c'.repeat(32) }, { id: 'demo-jobs', tag: 'd'.repeat(32) }, { id: 'konto', tag: 'e'.repeat(32) }];
+const tagsOf = (t) => (t.policies || []).flatMap((p) => Object.values(p.resources || {}).flatMap((v) => (v && typeof v === 'object' ? Object.keys(v) : [])));
+const hasGroup = (t, id) => (t.policies || []).some((p) => (p.permission_groups || []).some((g) => g.id === id));
 
 /** Et lite Cloudflare med tokens i minnet. opts.failCheck: navn på tokens som ikke får svar på check. */
 export function fakeCf({ now, selfGroups = ['g-self'], failCheck = [], selfDaysLeft = 80 } = {}) {
@@ -60,6 +66,16 @@ export function fakeCf({ now, selfGroups = ['g-self'], failCheck = [], selfDaysL
     if (m && method === 'DELETE') { tokens.delete(m[1]); return json(200, { success: true, result: { id: m[1] } }); }
     // check-kallene
     if (failCheck.includes(who.name)) return json(403, { success: false, errors: [{ code: 9109 }] });
+    if (p === `/accounts/${ACCOUNT}/workers/scripts`) {
+      if (!hasGroup(who, 'g-sread') && !hasGroup(who, 'g-scripts')) return json(403, { success: false });
+      return json(200, { success: true, result: SCRIPTS, result_info: { per_page: 50, total_count: SCRIPTS.length } });
+    }
+    const w = p.match(new RegExp(`^/accounts/${ACCOUNT}/workers/scripts/([^/]+)/`));
+    if (w) {
+      const s = SCRIPTS.find((x) => x.id === w[1]);
+      const ok = s && (hasGroup(who, 'g-scripts') || tagsOf(who).includes(`com.cloudflare.edge.worker.script.${s.tag}`));
+      return ok ? json(200, { success: true, result: {} }) : json(403, { success: false, errors: [{ code: 10000 }] });
+    }
     return json(200, { success: true, result: [] });
   }
   return { fetch, tokens, calls, self, mk };
@@ -80,7 +96,7 @@ export const SPEC = {
   self: 'token-rotator', zone: 'example.invalid', bucket: 'test-bucket',
   defaults: { days: 60, renew_days: 30, overlap_days: 7 },
   tokens: [
-    { name: 'demo-deploy', repo: 'demo', check: ['/accounts/{account}/workers/scripts'], policies: [{ scope: 'account', groups: ['Workers Scripts Write'] }, { scope: 'zone', groups: ['Workers Routes Write'] }], secrets: [{ env: 'production', name: 'CLOUDFLARE_DEPLOY_TOKEN', from: 'value' }] },
+    { name: 'demo-deploy', repo: 'demo', check: ['/accounts/{account}/workers/scripts'], policies: [{ scope: 'account', groups: ['Workers Tail Read'] }, { scope: 'zone', groups: ['Workers Routes Write'] }], secrets: [{ env: 'production', name: 'CLOUDFLARE_DEPLOY_TOKEN', from: 'value' }] },
     { name: 'demo-state-read', repo: 'demo', policies: [{ scope: 'bucket', groups: ['Workers R2 Storage Bucket Item Read'] }], secrets: [{ env: 'tofu-plan', name: 'R2_ACCESS_KEY_ID', from: 'id' }, { env: 'tofu-plan', name: 'R2_SECRET_ACCESS_KEY', from: 'sha256' }] },
   ],
 };

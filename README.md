@@ -17,7 +17,8 @@ flowchart LR
 
 1. For hvert token i lista: er det under 30 dager igjen, lages et nytt med nøyaktig rettighetene i lista og 60
    dagers levetid.
-2. Det nye må få svar på kallene i `check`, ellers slettes det, og det gamle står urørt.
+2. Det nye må få svar på kallene i `check`, og avvises på kallene i `deny` og for Workers i `protected`, ellers slettes
+   det, og det gamle står urørt.
 3. Verdien legges i hemmelighetene i miljøene. Den finnes bare i minnet under kjøringen.
 4. Det gamle slettes først 7 dager etter at alle hemmelighetene er skrevet, så jobber som har startet, får gå ferdig,
    og bare når det ikke er brukt de siste to dagene. Brukes det fortsatt (en Worker som ikke er publisert på nytt),
