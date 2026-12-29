@@ -13,7 +13,7 @@
 // stopper fornyeren. Det byttes når det er SELF_RENEW_DAYS igjen.
 
 import { cf as cfClient, sha256hex } from './cf.js';
-import { SCOPES, daysOf, renewDaysOf } from './spec.js';
+import { SCOPES, daysOf, denyOf, lookupName, renewDaysOf } from './spec.js';
 import { loadSelf, loadState, saveSelf, saveState } from './state.js';
 
 export const DAY = 864e5;
@@ -30,31 +30,91 @@ const date = (s) => (s ? String(s).slice(0, 10) : null);
 /** Bygger policyene for Cloudflare fra lista: rettighetene slås opp etter navn og ressurstype. */
 const policyIds = (ps) => [...new Set((ps || []).flatMap((p) => (p.permission_groups || []).map((g) => g.id)))].sort().join(',');
 
-export function buildPolicies(t, { groups, account, zoneId, bucket }) {
+/**
+ * tags: navn på Worker -> tag (Cloudflare bruker taggen i ressursen). Uten tags (bare for å sammenligne rettighetene)
+ * brukes navnet, for sammenligningen ser bare på rettighetene.
+ */
+export function buildPolicies(t, { groups, account, zoneId, bucket, tags }) {
   const resources = {
-    account: { [`com.cloudflare.api.account.${account}`]: '*' },
-    zone: { [`com.cloudflare.api.account.zone.${zoneId}`]: '*' },
-    bucket: { [`com.cloudflare.edge.r2.bucket.${account}_default_${bucket}`]: '*' },
+    account: () => ({ [`com.cloudflare.api.account.${account}`]: '*' }),
+    zone: () => ({ [`com.cloudflare.api.account.zone.${zoneId}`]: '*' }),
+    bucket: () => ({ [`com.cloudflare.edge.r2.bucket.${account}_default_${bucket}`]: '*' }),
+    // Nestet under kontoen, med taggen til hver Worker. Finnes ikke Workeren, lages ikke tokenet.
+    workers: (p) => ({ [`com.cloudflare.api.account.${account}`]: Object.fromEntries(p.workers.map((w) => {
+      const tag = tags ? tags.get(w) : w;
+      if (!tag) throw new Error(`fant ikke Workeren ${w} i kontoen`);
+      return [`${SCOPES.workers}.${tag}`, '*'];
+    })) }),
   };
   return t.policies.map((p) => ({
     effect: 'allow',
-    resources: resources[p.scope],
+    resources: resources[p.scope](p),
     permission_groups: p.groups.map((name) => {
-      const g = groups.find((x) => x.name === name && (x.scopes || []).includes(SCOPES[p.scope]));
+      const g = groupFor(groups, name, p.scope);
       if (!g) throw new Error(`rettigheten «${name}» for ${p.scope} finnes ikke i Cloudflare`);
       return { id: g.id };
     }),
   }));
 }
 
-/** Prøver kallene i check med det nye tokenet. Nye tokens kan bruke litt tid før de virker overalt. */
-async function checkToken(t, value, { account, zoneId, fetch, wait, tries }) {
-  const c = cfClient(value, { fetch });
-  for (const path of t.check || []) {
-    const p = path.replace('{account}', account).replace('{zone}', zoneId);
+/** Rettigheten med navnet og ressurstypen. For scope workers godtas også navnet alene, når det bare finnes én. */
+function groupFor(groups, name, scope) {
+  const exact = groups.find((x) => x.name === name && (x.scopes || []).includes(SCOPES[scope]));
+  if (exact || scope !== 'workers') return exact;
+  const byName = groups.filter((x) => x.name === name);
+  return byName.length === 1 ? byName[0] : null;
+}
+
+function afterOk(spec, t, state, now) {
+  if (!t.renew_after) return true;
+  const a = spec.tokens.find((x) => x.name === t.renew_after);
+  const sa = state.tokens[t.renew_after];
+  const at = Date.parse(sa?.current?.renewed || '');
+  return Boolean(a?.renew_test && sa?.renew_test === a.renew_test && Number.isFinite(at) && now - at >= 20 * 3600e3);
+}
+
+const needsTags = (t) => t.policies.some((p) => p.scope === 'workers');
+
+/**
+ * Slår opp taggene til Workers i kontoen. Fornyerens eget token kan bare lage tokens, så den lager et token som bare
+ * kan lese Workers-lista, i høyst en time, og sletter det med en gang etterpå.
+ */
+async function lookupTags(spec, { api, groups, account, fetch, wait, tries, now }) {
+  const read = groups.find((x) => x.name === 'Workers Scripts Read' && (x.scopes || []).includes(SCOPES.account));
+  if (!read) throw new Error('rettigheten «Workers Scripts Read» finnes ikke i Cloudflare');
+  const made = (await api.call('POST', `/accounts/${account}/tokens`, {
+    name: lookupName(spec),
+    policies: [{ effect: 'allow', resources: { [`com.cloudflare.api.account.${account}`]: '*' }, permission_groups: [{ id: read.id }] }],
+    expires_on: iso(now + 3600e3),
+  })).result;
+  try {
+    const c = cfClient(made.value, { fetch });
     for (let i = 1; ; i++) {
-      try { await c.get(p); break; } catch (e) { if (i >= tries) throw new Error(`${t.name} får ikke svar på ${path} (${e.status || 'feil'})`); await wait(); }
+      try {
+        const list = await c.all(`/accounts/${account}/workers/scripts`);
+        return new Map(list.filter((w) => w.id && w.tag).map((w) => [w.id, w.tag]));
+      } catch (e) { if (i >= tries) throw new Error(`fikk ikke lest Workers-lista (${e.status || 'feil'})`); await wait(); }
     }
+  } finally {
+    made.value = null;
+    try { await api.call('DELETE', `/accounts/${account}/tokens/${made.id}`); } catch { /* går ut av seg selv innen en time */ }
+  }
+}
+
+/** Prøver kallene i check med det nye tokenet. Nye tokens kan bruke litt tid før de virker overalt. */
+async function checkToken(spec, t, value, { account, zoneId, fetch, wait, tries }) {
+  const c = cfClient(value, { fetch });
+  const fill = (path) => path.replace('{account}', account).replace('{zone}', zoneId);
+  for (const path of t.check || []) {
+    for (let i = 1; ; i++) {
+      try { await c.get(fill(path)); break; } catch (e) { if (i >= tries) throw new Error(`${t.name} får ikke svar på ${path} (${e.status || 'feil'})`); await wait(); }
+    }
+  }
+  // Det nye tokenet skal ikke nå det som er beskyttet. Svarer det på noe her, er rettighetene for vide, og det brukes ikke.
+  for (const path of denyOf(spec, t)) {
+    let status = 0;
+    try { await c.get(fill(path)); status = 200; } catch (e) { status = e.status || 0; }
+    if (![401, 403, 404].includes(status)) throw new Error(`${t.name} når ${path} (${status || 'feil'}), som skal være stengt`);
   }
 }
 
@@ -118,6 +178,9 @@ export async function run(spec, env, deps) {
     if (mode === 'on') { try { await saveSelf(deps.kv, env.STATE_KEY, selfValue); } catch { fail('kunne ikke lagre oppstartstokenet i KV'); } }
   }
   report.self = { expires: date(self.expires_on) };
+  let tags = null;
+  // Et oppslagstoken som ble stående fra en kjøring som stoppet, slettes (det går uansett ut etter en time)
+  if (mode === 'on') for (const x of all.filter((y) => y.name === lookupName(spec))) { try { await api.call('DELETE', `/accounts/${account}/tokens/${x.id}`); } catch { /* går ut av seg selv */ } }
 
   for (const t of spec.tokens) {
     const st = state.tokens[t.name] || { pending: [] };
@@ -126,7 +189,9 @@ export async function run(spec, env, deps) {
     const exp = current?.expires_on ? Date.parse(current.expires_on) : NaN;
     const left = Number.isFinite(exp) ? Math.floor((exp - now) / DAY) : null;
     // renew_test: fornyes én gang med en gang, som en prøve. Verdien lagres når det er gjort, så det skjer ikke igjen.
-    const test = t.renew_test && st.renew_test !== t.renew_test;
+    // renew_after: prøven venter til et annet token har hatt sin prøve for minst ett døgn siden, så én publisering kan
+    // ta én side først og resten natten etter, når den første er sjekket.
+    const test = t.renew_test && st.renew_test !== t.renew_test && afterOk(spec, t, state, now);
     const need = !current || left == null || left < renewDaysOf(spec, t) || st.retry || test;
     const row = { name: t.name, repo: t.repo, expires: date(current?.expires_on), days_left: left, result: need ? 'due' : 'ok' };
     report.tokens.push(row);
@@ -153,7 +218,8 @@ export async function run(spec, env, deps) {
     let made = null;
     let written = 0;
     try {
-      const policies = buildPolicies(t, { groups, account, zoneId, bucket: spec.bucket });
+      if (needsTags(t) && !tags) tags = await lookupTags(spec, { api, groups, account, fetch: deps.fetch, wait, tries, now });
+      const policies = buildPolicies(t, { groups, account, zoneId, bucket: spec.bucket, tags });
       // Har tokenet i dag andre rettigheter enn lista, fornyes det ikke: da er lista feil, eller noen har endret
       // tokenet for hånd. allow_rights_change i lista godtar endringen én gang, med vilje.
       if (current && !t.allow_rights_change) {
@@ -161,7 +227,7 @@ export async function run(spec, env, deps) {
       }
       const expiresOn = iso(now + daysOf(spec, t) * DAY);
       made = (await api.call('POST', `/accounts/${account}/tokens`, { name: t.name, policies, expires_on: expiresOn })).result;
-      await checkToken(t, made.value, { account, zoneId, fetch: deps.fetch, wait, tries });
+      await checkToken(spec, t, made.value, { account, zoneId, fetch: deps.fetch, wait, tries });
       for (const s of t.secrets) {
         await deps.gh.setEnvSecret(t.repo, s.env, s.name, await secretValue(s.from, made));
         written++;
