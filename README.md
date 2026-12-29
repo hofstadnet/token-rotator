@@ -11,7 +11,7 @@ ACME: kort levetid, fornying i god tid, overlapp mellom gammelt og nytt, og vars
 flowchart LR
   cron[Hver natt 03:17 UTC] --> R[Fornyeren<br/>egen konto]
   R -- lager og sletter token --> CF[Cloudflare<br/>hovedkontoen]
-  R -- skriver hemmeligheter --> GH[GitHub-miljøene<br/>wx, status, airspace, flights, hofstadnet-web, app]
+  R -- skriver hemmeligheter --> GH[GitHub-miljøene<br/>wx, status, airspace, flights, hofstadnet-web, app, knowledge]
   R -- rapport uten verdier --> S[Status<br/>logg og e-post]
 ```
 

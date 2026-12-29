@@ -202,7 +202,7 @@ if ($NewAppKey -or $have -notcontains 'GH_APP_KEY') {
   $app = $null
   Write-Host ''
   Write-Host '  Installer appen nå i siden som åpnes: hofstadnet → Only select repositories →'
-  Write-Host '  wx, status, airspace, flights, hofstadnet-web og app → Install.'
+  Write-Host '  wx, status, airspace, flights, hofstadnet-web, app og knowledge → Install.'
   Start-Process "https://github.com/apps/$slug/installations/new"
   Read-Host '  Trykk Enter når appen er installert' | Out-Null
 }
