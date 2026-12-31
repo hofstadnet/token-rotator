@@ -35,6 +35,11 @@ Vanlige feil:
 - *rettighetene i lista er ulike dem tokenet har i dag*: tokenet er endret for hånd, eller lista er feil. Meldes hver
   natt til det er rettet, også om det er lenge til fornyingen. Rapporten sier hvilke rettigheter tokenet har i dag som
   ikke står i lista, og omvendt (bare navnene), så lista kan rettes uten å åpne dashbordet.
+- *tokenet gjelder i dag andre ressurser enn lista*: rettighetene er de samme, men for andre ressurser (for eksempel
+  hele kontoen i stedet for én Worker eller sonen). Meldes hver natt, men stopper ikke fornyingen, som lager tokenet fra
+  lista. Er det ikke ventet, sjekk revisjonsloggen i Cloudflare.
+- *allow_rights_change er brukt og gjelder ikke lenger*: unntaket er brukt, fjern det fra `tokens.json` ved neste pull
+  request (se under).
 - *får ikke svar på …*: det nye tokenet har ikke rettighetene jobben trenger. Det nye er slettet, det gamle virker.
 - *GitHub … 403/404*: appen mangler på repoet, eller miljøet finnes ikke.
 - *det gamle tokenet er fortsatt i bruk etter overlappen*: noe bruker fortsatt den gamle verdien (`last_used_on` hos
@@ -66,6 +71,18 @@ gjøres fra PC-en.
 
 Publiseringen i repoene oppdaterer ikke egne adresser (custom domains): de er satt opp fra før, og
 rettighetene til dem gjelder hele kontoen. Ny eller endret adresse gjøres fra PC-en med `npx wrangler deploy`.
+
+## Nye rettigheter på et token som finnes
+
+Har tokenet i dag andre rettigheter enn lista, fornyes det ikke (se over). Er endringen i lista villet, sett
+`"allow_rights_change": true` på tokenet. Unntaket gjelder én fornying og slutter så av seg selv, også om det står igjen
+i lista: fornyeren lagrer i tilstanden at det er brukt, og rapporten ber deg fjerne det. Står `renew_test` på samme
+token, er unntaket brukt når prøven er gjort, og en ny `renew_test` gir et nytt unntak. Uten `renew_test` trenger et
+nytt unntak senere et nytt navn i stedet for `true`, for eksempel `"allow_rights_change": "r2-les"`.
+
+Nattesjekken sammenligner hele policyen: rettighetene, virkningen og ressursene (konto, sone, bøtte og antallet
+Workers; taggen til hver Worker slås bare opp ved fornying). Den bruker lista fornyeren alt har hentet, så den koster
+ingen kall ut.
 
 ## Prøve fornyingen
 

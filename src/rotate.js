@@ -31,6 +31,32 @@ const date = (s) => (s ? String(s).slice(0, 10) : null);
 const policyIds = (ps) => [...new Set((ps || []).flatMap((p) => (p.permission_groups || []).map((g) => g.id)))].sort().join(',');
 
 /**
+ * Hele policyen i en form som kan sammenlignes: virkning, rettigheter og ressurser. Taggen til en Worker byttes med *,
+ * fordi lista bare har navnet og nattesjekken ikke slår opp taggene (det koster kall). Antallet Workers telles likevel.
+ */
+const canon = (r) => (r && typeof r === 'object'
+  ? Object.entries(r).map(([k, v]) => [k.startsWith(`${SCOPES.workers}.`) ? `${SCOPES.workers}.*` : k, canon(v)]).sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)))
+  : r);
+export const policyShape = (ps) => (ps || []).map((p) => JSON.stringify([
+  p.effect || 'allow',
+  [...new Set((p.permission_groups || []).map((g) => g.id))].sort(),
+  canon(p.resources || {}),
+])).sort().join('|');
+
+/**
+ * Unntaket for nye rettigheter (allow_rights_change). Det gjelder til tokenet er fornyet én gang med det, og slutter så
+ * av seg selv, selv om det står igjen i lista. Med renew_test er unntaket brukt når prøven er gjort. Uten renew_test
+ * lagres navnet på unntaket (true eller en kort tekst) i tilstanden når tokenet er fornyet. Et nytt unntak senere
+ * trenger et nytt navn (eller en ny renew_test). Gir navnet når unntaket gjelder, ellers null.
+ */
+export function rightsException(t, st) {
+  if (!t.allow_rights_change) return null;
+  if (t.renew_test) return st?.renew_test === t.renew_test ? null : `test:${t.renew_test}`;
+  const label = String(t.allow_rights_change);
+  return st?.rights_change === label ? null : label;
+}
+
+/**
  * tags: navn på Worker -> tag (Cloudflare bruker taggen i ressursen). Uten tags (bare for å sammenligne rettighetene)
  * brukes navnet, for sammenligningen ser bare på rettighetene.
  */
@@ -200,10 +226,18 @@ export async function run(spec, env, deps) {
     const need = !current || left == null || left < renewDaysOf(spec, t) || st.retry || test;
     const row = { name: t.name, repo: t.repo, expires: date(current?.expires_on), days_left: left, result: need ? 'due' : 'ok' };
     report.tokens.push(row);
+    const exception = rightsException(t, st);
+    // Står unntaket igjen etter at det er brukt, gjelder det ikke lenger. Det sies fra om, så det fjernes fra lista.
+    if (t.allow_rights_change && !exception) report.problems.push(`${t.name}: allow_rights_change er brukt og gjelder ikke lenger, så det kan fjernes fra tokens.json`);
     // Rettighetene sjekkes hver natt, ikke bare når tokenet skal fornyes, så en feil i lista meldes måneder før
-    if (!need && current && !t.allow_rights_change) {
+    if (!need && current && !exception) {
       try {
         const want = buildPolicies(t, { groups, account, zoneId, bucket: spec.bucket });
+        // Samme rettigheter, men andre ressurser eller virkning (for eksempel hele kontoen i stedet for én Worker):
+        // meldes, men stopper ikke fornyingen, fordi det nye tokenet uansett lages fra lista
+        if (policyIds(current.policies) === policyIds(want) && policyShape(current.policies) !== policyShape(want)) {
+          fail(`${t.name}: tokenet gjelder i dag andre ressurser enn lista (konto, sone, bøtte eller Workers). Fornyingen lager det fra lista`);
+        }
         if (policyIds(current.policies) !== policyIds(want)) {
           fail(`${t.name}: rettighetene i lista er ulike dem tokenet har i dag, og det blir ikke fornyet før lista er rettet`);
           // Bare navnene på rettighetene, så lista kan rettes uten å se på tokenet i dashbordet
@@ -229,8 +263,8 @@ export async function run(spec, env, deps) {
       if (needsTags(t) && !tags) tags = await lookupTags(spec, { api, groups, account, fetch: deps.fetch, wait, tries, now });
       const policies = buildPolicies(t, { groups, account, zoneId, bucket: spec.bucket, tags });
       // Har tokenet i dag andre rettigheter enn lista, fornyes det ikke: da er lista feil, eller noen har endret
-      // tokenet for hånd. allow_rights_change i lista godtar endringen én gang, med vilje.
-      if (current && !t.allow_rights_change) {
+      // tokenet for hånd. allow_rights_change i lista godtar endringen én gang, med vilje (rightsException).
+      if (current && !exception) {
         if (policyIds(current.policies) !== policyIds(policies)) throw new Error('rettighetene i lista er ulike dem tokenet har i dag, så det fornyes ikke (rett tokens.json, eller sett allow_rights_change)');
       }
       const expiresOn = iso(now + daysOf(spec, t) * DAY);
@@ -246,7 +280,10 @@ export async function run(spec, env, deps) {
       // since: når tokenet ble erstattet. Brukes det etter det, har noe ikke tatt i bruk det nye (sjekken under). Hver
       // generasjon har sitt eget tidspunkt, så to fornyinger på rad sammenligner ikke med feil generasjon.
       for (const x of all.filter((y) => y.name === t.name && y.id !== made.id)) if (!pending.has(x.id)) pending.set(x.id, { id: x.id, delete_after: deleteAfter, since: iso(now) });
-      state.tokens[t.name] = { current: { id: made.id, expires: expiresOn, renewed: iso(now) }, pending: [...pending.values()], ...(t.renew_test ? { renew_test: t.renew_test } : {}) };
+      // rights_change: unntaket er brukt. Det forrige navnet beholdes når tokenet fornyes uten unntak, så et unntak som
+      // står igjen i lista, ikke gjelder på nytt.
+      const used = exception && !t.renew_test ? String(t.allow_rights_change) : st.rights_change;
+      state.tokens[t.name] = { current: { id: made.id, expires: expiresOn, renewed: iso(now) }, pending: [...pending.values()], ...(t.renew_test ? { renew_test: t.renew_test } : {}), ...(used ? { rights_change: used } : {}) };
       Object.assign(row, { expires: date(expiresOn), days_left: daysOf(spec, t), result: 'renewed' });
       log('rotation.renewed', { token: t.name });
     } catch (e) {
