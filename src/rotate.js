@@ -105,7 +105,7 @@ const needsTags = (t) => t.policies.some((p) => p.scope === 'workers');
  * Slår opp taggene til Workers i kontoen. Fornyerens eget token kan bare lage tokens, så den lager et token som bare
  * kan lese Workers-lista, i høyst en time, og sletter det med en gang etterpå.
  */
-async function lookupTags(spec, { api, groups, account, fetch, wait, tries, now }) {
+export async function lookupTags(spec, { api, groups, account, fetch, wait, tries, now }) {
   const read = groups.find((x) => x.name === 'Workers Scripts Read' && (x.scopes || []).includes(SCOPES.account));
   if (!read) throw new Error('rettigheten «Workers Scripts Read» finnes ikke i Cloudflare');
   const made = (await api.call('POST', `/accounts/${account}/tokens`, {
@@ -128,7 +128,7 @@ async function lookupTags(spec, { api, groups, account, fetch, wait, tries, now 
 }
 
 /** Prøver kallene i check med det nye tokenet. Nye tokens kan bruke litt tid før de virker overalt. */
-async function checkToken(spec, t, value, { account, zoneId, fetch, wait, tries }) {
+export async function checkToken(spec, t, value, { account, zoneId, fetch, wait, tries }) {
   const c = cfClient(value, { fetch });
   const fill = (path) => path.replace('{account}', account).replace('{zone}', zoneId);
   for (const path of t.check || []) {
@@ -144,7 +144,7 @@ async function checkToken(spec, t, value, { account, zoneId, fetch, wait, tries 
   }
 }
 
-async function secretValue(from, made) {
+export async function secretValue(from, made) {
   if (from === 'value') return made.value;
   if (from === 'id') return made.id;
   return sha256hex(made.value);

@@ -64,6 +64,7 @@ Beslutningen står i [docs/decisions/0001-fornyer-i-egen-konto.md](docs/decision
 | `npm run test:unit` | Etter endringer i `src/`, `tokens.json` eller `scripts/` |
 | `npm run check` | Før hver pull request: lista og at ingen verdier, nøkler eller id-er er sjekket inn |
 | `powershell -ExecutionPolicy Bypass -File scripts\setup.ps1` | Oppsett og hver publisering, bare fra PC-en til eieren |
+| `node scripts\tokens.mjs --repo REPO --account KONTO-ID` | Tokenene for ett repo for hånd, fra `tokens.json` (første gang, eller når fornyeren står) |
 
 ## Sikkerhetshull
 

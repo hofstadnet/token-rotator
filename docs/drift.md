@@ -11,8 +11,8 @@ Gjør det første punktet for å stoppe alt med en gang. Resten rydder.
 3. **Workeren**: `powershell -ExecutionPolicy Bypass -File scripts\setup.ps1 -Mode off`, eller slett den i
    fornyerens konto med `npx.cmd wrangler delete`.
 
-Etterpå fornyes tokenene for hånd som før (`setup.ps1 -ReplaceTokens` i hvert repo). Status varsler 21 dager før de
-går ut.
+Etterpå fornyes tokenene for hånd fra samme liste, med `scripts/tokens.mjs` her (se *Tokens for hånd* under). Status
+varsler 21 dager før de går ut.
 
 ## Slå på igjen
 
@@ -27,7 +27,7 @@ står, og rapporten sier at oppstartstokenet er tatt i bruk.
 |---|---|
 | *Fornyingen av tokenene feilet* | Les feilen i e-posten eller i Status. Tokenene virker til de går ut, og fornyeren prøver hver natt. |
 | *Fornyeren av tokenene har ikke kjørt* | Fornyerens konto → Workers → `hofstadnet-token-rotator` → Logs. Har eget token gått ut eller blitt slettet: `setup.ps1 -NewBootToken`. |
-| *… utløper snart* (fra Avhengigheter) | Fornyeren har ikke klart å fornye i tide. Se de to over, eller forny for hånd med `setup.ps1 -ReplaceTokens` i repoet. |
+| *… utløper snart* (fra Avhengigheter) | Fornyeren har ikke klart å fornye i tide. Se de to over, eller forny for hånd med `scripts/tokens.mjs` (*Tokens for hånd*). |
 
 Vanlige feil:
 
@@ -49,8 +49,8 @@ Vanlige feil:
 
 ## Legge til eller endre et token
 
-1. Legg det i `tokens.json` med navn, repo, rettigheter, `check` og hemmelighetene (samme form som `infra/tokens.json`
-   i wx).
+1. Legg det i `tokens.json` med navn, repo, rettigheter, `check` og hemmelighetene. Dette er den eneste lista over
+   tokenene: repoene har ingen egen.
 2. `npm run test:unit` og `npm run check`, pull request.
 3. Når den er slått sammen: `scripts\setup.ps1` fra PC-en. Lista er bygd inn i Workeren, så den endres bare ved
    publisering.
@@ -83,6 +83,21 @@ nytt unntak senere et nytt navn i stedet for `true`, for eksempel `"allow_rights
 Nattesjekken sammenligner hele policyen: rettighetene, virkningen og ressursene (konto, sone, bøtte og antallet
 Workers; taggen til hver Worker slås bare opp ved fornying). Den bruker lista fornyeren alt har hentet, så den koster
 ingen kall ut.
+
+## Tokens for hånd
+
+Første gang et repo settes opp, eller når fornyeren står, lages tokenene fra den samme lista med
+`scripts/tokens.mjs`. Skriptet bruker byggingen og sjekkene til fornyeren (samme rettigheter og ressurser, `check`, og at
+de beskyttede Workers ikke nås), og legger verdiene rett i miljøene med `gh`. Lag et oppstartstoken i hovedkontoen
+(Account API Tokens Edit og Zone Read, utløp 1 dag), og kjør:
+
+```powershell
+cd D:\git\hofstadnet\token-rotator; git pull; npm.cmd ci; node scripts\tokens.mjs --repo status --plan
+node scripts\tokens.mjs --repo status --account KONTO-ID
+```
+
+`--tokens status-tofu,status-deploy` tar bare dem. De gamle med samme navn står til de går ut, eller til fornyeren
+sletter dem ved neste fornying. Miljøene i repoet må finnes (setup.ps1 i repoet lager dem).
 
 ## Prøve fornyingen
 
