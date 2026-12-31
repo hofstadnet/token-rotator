@@ -18,6 +18,14 @@ export async function loadState(kv) {
 }
 export const saveState = (kv, s) => kv.put(STATE, JSON.stringify(s));
 
+// Journal per token: skrives rett etter at et nytt token er laget, og fjernes først når tilstanden er lagret. Stopper
+// kjøringen midt i en fornying, viser journalen neste natt at et nytt token finnes som tilstanden ikke kjenner. Én nøkkel
+// per token, fordi KV tillater høyst én skriving i sekundet til samme nøkkel.
+const JOURNAL = 'inflight/v1/';
+export const loadJournal = async (kv, name) => kv.get(JOURNAL + name, 'json');
+export const saveJournal = (kv, name, j) => kv.put(JOURNAL + name, JSON.stringify(j));
+export const clearJournal = (kv, name) => kv.delete(JOURNAL + name);
+
 export async function loadSelf(kv, stateKey) {
   const s = await kv.get(SELF, 'json');
   if (!s?.ct) return null;

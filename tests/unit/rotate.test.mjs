@@ -401,3 +401,29 @@ test('samme policy som lista gir ingen melding, også med Workers og taggen i st
   const rx = await run(WSPEC, envFor(cx), deps(cx, fakeGh(), memKv()));
   assert.ok(rx.problems.some((p) => /andre ressurser enn lista/.test(p)), rx.problems.join(' | '));
 });
+
+test('stopper kjøringen før tilstanden er lagret, fornyes tokenet på nytt neste natt, og ingenting blir borte', async () => {
+  const cfx = fakeCf({ now: NOW }); const gh = fakeGh(); const kv = memKv();
+  const spec = { ...SPEC, tokens: [SPEC.tokens[0]] };
+  await run(spec, envFor(cfx), deps(cfx, gh, kv));
+  const first = named(cfx, 'demo-deploy')[0];
+  // Natt 2: fornyingen går, men kjøringen stopper før tilstanden lagres
+  const broken = { ...kv, put: async (k, v) => { if (k === 'state/v1') throw new Error('stoppet'); return kv.put(k, v); } };
+  await assert.rejects(run(spec, envFor(cfx), deps(cfx, gh, broken, NOW + 31 * DAY)));
+  assert.equal(named(cfx, 'demo-deploy').length, 2, 'det nye finnes, og det gamle står');
+  // Natt 3: journalen viser det, og tokenet fornyes på nytt
+  const r = await run(spec, envFor(cfx), deps(cfx, gh, kv, NOW + 32 * DAY));
+  assert.equal(r.tokens[0].result, 'renewed');
+  assert.match(r.problems.join(), /stoppet midt i fornyingen/);
+  assert.equal(named(cfx, 'demo-deploy').length, 3, 'alle beholdes i overlappen');
+  const last = gh.written.filter((w) => w.name === 'CLOUDFLARE_DEPLOY_TOKEN').at(-1).value;
+  assert.equal(last, named(cfx, 'demo-deploy').at(-1).value);
+  assert.ok(![...kv.m.keys()].some((k) => k.startsWith('inflight/')), 'journalen er ryddet');
+  // Etter overlappen er bare det siste igjen
+  await run(spec, envFor(cfx), deps(cfx, gh, kv, NOW + 40 * DAY));
+  assert.deepEqual(named(cfx, 'demo-deploy').map((t) => t.id).includes(first.id), false);
+  assert.equal(named(cfx, 'demo-deploy').length, 1);
+  // En vanlig natt etterpå melder ingenting
+  const r2 = await run(spec, envFor(cfx), deps(cfx, gh, kv, NOW + 41 * DAY));
+  assert.equal(r2.ok, true, r2.problems.join());
+});

@@ -114,3 +114,10 @@ resten, fjern `renew_test` fra dem og publiser før neste natt.
 Fornyeren går på Workers Free, som tillater 50 kall ut per kjøring. Den teller kallene og fornyer bare så mange tokens
 som rekker, og holder igjen nok til slettingen, sitt eget token og rapporten. Resten står som «due» i rapporten og tas
 natten etter. Når mange tokens har samme utløpsdato, spres fornyingen derfor over noen netter av seg selv.
+
+## Hvis en kjøring stopper midt i en fornying
+
+Når et nytt token er laget, skriver fornyeren en journal i KV for det tokenet (`inflight/v1/<navn>`). Journalen fjernes
+først når tilstanden er lagret. Stopper kjøringen før det, ser fornyeren journalen neste natt. Da er det ukjent hvor
+mange hemmeligheter som fikk det nye tokenet, så alle tokenene med det navnet beholdes, og tokenet fornyes på nytt.
+Dermed får alle hemmelighetene samme verdi, og de andre slettes etter overlappen. Rapporten sier fra én gang.
