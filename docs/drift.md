@@ -76,3 +76,9 @@ slettes etter overlappen som vanlig. Kjør så jobben som bruker tokenet, og se 
 Med `"renew_after": "<annet token>"` venter prøven til det andre tokenet har hatt sin prøve for minst 20 timer
 siden. Da kan én publisering prøve én side først og resten natten etter, når den første er sjekket. Vil du stoppe
 resten, fjern `renew_test` fra dem og publiser før neste natt.
+
+## Mange tokens på én natt
+
+Fornyeren går på Workers Free, som tillater 50 kall ut per kjøring. Den teller kallene og fornyer bare så mange tokens
+som rekker, og holder igjen nok til slettingen, sitt eget token og rapporten. Resten står som «due» i rapporten og tas
+natten etter. Når mange tokens har samme utløpsdato, spres fornyingen derfor over noen netter av seg selv.

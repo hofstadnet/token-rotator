@@ -32,7 +32,7 @@ export function fakeCf({ now, selfGroups = ['g-self'], failCheck = [], selfDaysL
   let n = 0;
   const tokens = new Map();
   const mk = (name, policies, expires_on, issued_on = new Date(now).toISOString()) => {
-    const id = `t${++n}`.padEnd(32, '0');
+    const id = `t${String(++n).padStart(31, "0")}`;
     const value = `verdi-${n}-${name}`;
     tokens.set(id, { id, name, policies, expires_on, issued_on, value });
     return tokens.get(id);
