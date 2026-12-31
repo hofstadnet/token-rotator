@@ -298,3 +298,25 @@ test('renew_after: prøven venter til det andre tokenet har hatt sin prøve for 
   r = await run(spec, envFor(cfx), deps(cfx, fakeGh(), kv, NOW + 3 * DAY));
   assert.deepEqual(r.tokens.map((x) => x.result), ['ok', 'ok'], 'bare én gang');
 });
+
+test('mange tokens på én natt: fornyeren holder seg under grensen for kall ut, og resten tas natten etter', async () => {
+  const cfx = fakeCf({ now: NOW }); const gh = fakeGh(); const kv = memKv();
+  const many = Array.from({ length: 10 }, (_, i) => ({ ...SPEC.tokens[0], name: `demo-deploy-${i}` }));
+  const spec = { ...SPEC, tokens: many };
+  const counted = (budget) => (u, i) => { budget.left--; assert.ok(budget.left >= 0, 'over grensen'); return cfx.fetch(u, i); };
+  const b1 = { left: 25 };
+  const r1 = await run(spec, envFor(cfx), { ...deps(cfx, gh, kv), fetch: counted(b1), budget: b1 });
+  assert.equal(r1.ok, true, r1.problems.join());
+  const done1 = r1.tokens.filter((t) => t.result === 'renewed').length;
+  assert.ok(done1 > 0 && done1 < 10, `fornyet ${done1}`);
+  assert.ok(b1.left >= 1, 'det er igjen til rapporten');
+  assert.deepEqual([...new Set(r1.tokens.filter((t) => t.result !== 'renewed').map((t) => t.result))], ['due']);
+  let total = done1;
+  for (let n = 1; n < 10 && total < 10; n++) {
+    const b = { left: 25 };
+    const r = await run(spec, envFor(cfx), { ...deps(cfx, gh, kv, NOW + n * DAY), fetch: counted(b), budget: b });
+    assert.equal(r.ok, true, r.problems.join());
+    total += r.tokens.filter((t) => t.result === 'renewed').length;
+  }
+  assert.equal(total, 10);
+});

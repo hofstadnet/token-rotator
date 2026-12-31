@@ -20,11 +20,15 @@ const log = (event, fields = {}) => console.log(JSON.stringify({ event, ...field
 
 export async function rotateOnce(env, deps = {}) {
   validateSpec(spec);
-  const client = gh({ appId: env.GH_APP_ID, key: env.GH_APP_KEY, org: env.GITHUB_ORG, repos: repos(spec), fetch: deps.fetch });
-  const report = await run(spec, env, { kv: env.STATE, gh: client, log, ...deps });
+  // Teller kallene ut, så fornyeren holder seg under grensen i Workers Free (50 per kjøring) og alltid får sendt rapporten
+  const budget = { left: Number(env.MAX_SUBREQUESTS) || 50 };
+  const base = deps.fetch || ((...a) => fetch(...a));
+  const counted = (...a) => { budget.left--; return base(...a); };
+  const client = gh({ appId: env.GH_APP_ID, key: env.GH_APP_KEY, org: env.GITHUB_ORG, repos: repos(spec), fetch: counted });
+  const report = await run(spec, env, { kv: env.STATE, gh: client, log, ...deps, fetch: counted, budget });
   log('rotation.done', { ok: report.ok, mode: report.mode, renewed: report.tokens.filter((t) => t.result === 'renewed').length, failed: report.problems.length });
   if (env.STATUS_URL && env.REPORT_KEY) {
-    try { await sendReport(report, { url: env.STATUS_URL, key: env.REPORT_KEY, fetch: deps.fetch }); }
+    try { await sendReport(report, { url: env.STATUS_URL, key: env.REPORT_KEY, fetch: counted }); }
     catch (e) { log('rotation.report_failed', { problem: e.message }); }
   }
   return report;

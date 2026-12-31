@@ -137,6 +137,11 @@ export async function run(spec, env, deps) {
   const report = { schema: 'hofstadnet-rotation/1', at: iso(now), mode, ok: true, self: null, tokens: [], problems: [] };
   const fail = (msg) => { report.ok = false; report.problems.push(String(msg).slice(0, 200)); log('rotation.failed', { problem: String(msg).slice(0, 200) }); };
   if (mode === 'off') { report.problems.push('fornyeren er slått av (MODE=off)'); return report; }
+  // Workers Free tillater 50 kall ut per kjøring. deps.budget teller dem (index.js). Det som ikke rekker i natt, tas
+  // neste natt, og det holdes igjen nok til å slette, bytte eget token og sende rapporten.
+  const RESERVE = 8;
+  const enough = (n) => !deps.budget || deps.budget.left >= n + RESERVE;
+  let ghReady = false;
 
   const account = env.ACCOUNT_ID;
   const zoneId = env.ZONE_ID;
@@ -215,6 +220,9 @@ export async function run(spec, env, deps) {
     }
     if (!need || mode === 'plan') { if (need) row.result = 'planned'; state.tokens[t.name] = st; continue; }
 
+    const cost = 1 + (t.check?.length || 1) * 3 + t.secrets.length * 2 + (ghReady ? 0 : 2) + (needsTags(t) && !tags ? 5 : 0) + 1;
+    if (!enough(cost)) { log('rotation.deferred', { token: t.name }); state.tokens[t.name] = st; continue; }
+    ghReady = true;
     let made = null;
     let written = 0;
     try {
@@ -274,6 +282,7 @@ export async function run(spec, env, deps) {
           fail(`${t.name}: det gamle tokenet er fortsatt i bruk etter overlappen, så det slettes ikke. Publiser ${t.repo} på nytt, så det nye tas i bruk`);
           continue;
         }
+        if (!enough(1)) { keep.push(p); continue; }
         try { await api.call('DELETE', `/accounts/${account}/tokens/${p.id}`); log('rotation.deleted', { token: t.name }); } catch (e) { keep.push(p); fail(`${t.name}: kunne ikke slette det gamle (${e.status || 'feil'})`); }
       }
       st.pending = keep;
