@@ -320,3 +320,84 @@ test('mange tokens på én natt: fornyeren holder seg under grensen for kall ut,
   }
   assert.equal(total, 10);
 });
+
+// F12 i vurderingen 31.12.2026: unntak for nye rettigheter skal ikke bli stående, og hele policyen sjekkes
+const acc = { [`com.cloudflare.api.account.${ACCOUNT}`]: '*' };
+const zone = { [`com.cloudflare.api.account.zone.${ZONE}`]: '*' };
+const asListed = () => [{ effect: 'allow', resources: acc, permission_groups: [{ id: 'g-scripts' }] }, { effect: 'allow', resources: zone, permission_groups: [{ id: 'g-routes' }] }];
+const byHand = () => [{ effect: 'allow', resources: acc, permission_groups: [{ id: 'g-scripts' }, { id: 'g-d1r' }] }];
+
+test('allow_rights_change gjelder én fornying, og så slår sjekken inn igjen selv om det står i lista', async () => {
+  const cfx = fakeCf({ now: NOW }); const gh = fakeGh(); const kv = memKv();
+  cfx.mk('demo-deploy', byHand(), new Date(NOW + 5 * DAY).toISOString());
+  const spec = { ...SPEC, tokens: [{ ...SPEC.tokens[0], allow_rights_change: true }] };
+  validateSpec(spec);
+  const r = await run(spec, envFor(cfx), deps(cfx, gh, kv));
+  assert.equal(r.tokens[0].result, 'renewed');
+  // Neste natt: unntaket er brukt, og det sies fra om at det kan fjernes
+  const r2 = await run(spec, envFor(cfx), deps(cfx, gh, kv, NOW + DAY));
+  assert.equal(r2.ok, true);
+  assert.ok(r2.problems.some((p) => /allow_rights_change er brukt/.test(p)), r2.problems.join(' | '));
+  // Endres tokenet for hånd igjen, meldes det, selv om flagget står i lista
+  const cur = named(cfx, 'demo-deploy').at(-1);
+  cur.policies = byHand();
+  const r3 = await run(spec, envFor(cfx), deps(cfx, gh, kv, NOW + 2 * DAY));
+  assert.equal(r3.ok, false);
+  assert.ok(r3.problems.some((p) => /rettighetene i lista er ulike/.test(p)), r3.problems.join(' | '));
+  // Og ved fornying stopper det, i stedet for å godta endringen på nytt
+  const r4 = await run(spec, envFor(cfx), deps(cfx, gh, kv, NOW + 40 * DAY));
+  assert.equal(r4.tokens[0].result, 'failed');
+  // Et nytt unntak trenger et nytt navn
+  const r5 = await run({ ...SPEC, tokens: [{ ...SPEC.tokens[0], allow_rights_change: 'ny-rett' }] }, envFor(cfx), deps(cfx, gh, kv, NOW + 41 * DAY));
+  assert.equal(r5.tokens[0].result, 'renewed');
+});
+
+test('allow_rights_change med renew_test gjelder til prøven er gjort, og igjen med en ny prøve', async () => {
+  const cfx = fakeCf({ now: NOW }); const gh = fakeGh(); const kv = memKv();
+  cfx.mk('demo-deploy', byHand(), new Date(NOW + 200 * DAY).toISOString());
+  const spec = (test) => ({ ...SPEC, tokens: [{ ...SPEC.tokens[0], allow_rights_change: true, renew_test: test }] });
+  const r = await run(spec('skille-1'), envFor(cfx), deps(cfx, gh, kv));
+  assert.equal(r.tokens[0].result, 'renewed');
+  const r2 = await run(spec('skille-1'), envFor(cfx), deps(cfx, gh, kv, NOW + DAY));
+  assert.ok(r2.problems.some((p) => /allow_rights_change er brukt/.test(p)));
+  // Ny prøve med nye rettigheter (som i en senere overgang): unntaket gjelder igjen
+  const cur = named(cfx, 'demo-deploy').at(-1);
+  cur.policies = byHand();
+  const r3 = await run(spec('skille-2'), envFor(cfx), deps(cfx, gh, kv, NOW + 2 * DAY));
+  assert.equal(r3.tokens[0].result, 'renewed');
+  assert.ok(!r3.problems.some((p) => /allow_rights_change er brukt/.test(p)));
+});
+
+test('samme rettigheter, men andre ressurser: meldes hver natt, og fornyingen lager tokenet fra lista', async () => {
+  const cfx = fakeCf({ now: NOW }); const gh = fakeGh(); const kv = memKv();
+  // Rettigheten for sonen gjelder her hele kontoen
+  cfx.mk('demo-deploy', [{ effect: 'allow', resources: acc, permission_groups: [{ id: 'g-scripts' }] }, { effect: 'allow', resources: acc, permission_groups: [{ id: 'g-routes' }] }], new Date(NOW + 100 * DAY).toISOString());
+  const one = { ...SPEC, tokens: [SPEC.tokens[0]] };
+  const r = await run(one, envFor(cfx), deps(cfx, gh, kv));
+  assert.equal(r.tokens[0].result, 'ok');
+  assert.equal(r.ok, false);
+  assert.ok(r.problems.some((p) => /andre ressurser enn lista/.test(p)), r.problems.join(' | '));
+  assert.ok(r.problems.every((p) => !/[0-9a-f]{20,}/.test(p)), 'ingen id-er');
+  const r2 = await run(one, envFor(cfx), deps(cfx, gh, kv, NOW + 75 * DAY));
+  assert.equal(r2.tokens[0].result, 'renewed');
+  const made = named(cfx, 'demo-deploy').at(-1);
+  assert.deepEqual(made.policies.map((p) => p.resources), [acc, zone]);
+});
+
+test('samme policy som lista gir ingen melding, også med Workers og taggen i stedet for navnet', async () => {
+  const cfx = fakeCf({ now: NOW }); const gh = fakeGh(); const kv = memKv();
+  cfx.mk('demo-deploy', asListed(), new Date(NOW + 100 * DAY).toISOString());
+  const r = await run({ ...SPEC, tokens: [SPEC.tokens[0]] }, envFor(cfx), deps(cfx, gh, kv));
+  assert.equal(r.ok, true, r.problems.join(' | '));
+  const w = { [`com.cloudflare.api.account.${ACCOUNT}`]: { [`com.cloudflare.edge.worker.script.${'c'.repeat(32)}`]: '*', [`com.cloudflare.edge.worker.script.${'d'.repeat(32)}`]: '*' } };
+  const cw = fakeCf({ now: NOW });
+  cw.mk('demo-deploy', [{ effect: 'allow', resources: w, permission_groups: [{ id: 'g-wed' }] }], new Date(NOW + 100 * DAY).toISOString());
+  const rw = await run(WSPEC, envFor(cw), deps(cw, fakeGh(), memKv()));
+  assert.equal(rw.ok, true, rw.problems.join(' | '));
+  // Én Worker for mye: meldes
+  const cx = fakeCf({ now: NOW });
+  const w3 = { [`com.cloudflare.api.account.${ACCOUNT}`]: { ...w[`com.cloudflare.api.account.${ACCOUNT}`], [`com.cloudflare.edge.worker.script.${'e'.repeat(32)}`]: '*' } };
+  cx.mk('demo-deploy', [{ effect: 'allow', resources: w3, permission_groups: [{ id: 'g-wed' }] }], new Date(NOW + 100 * DAY).toISOString());
+  const rx = await run(WSPEC, envFor(cx), deps(cx, fakeGh(), memKv()));
+  assert.ok(rx.problems.some((p) => /andre ressurser enn lista/.test(p)), rx.problems.join(' | '));
+});

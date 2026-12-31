@@ -51,7 +51,7 @@ export function validateSpec(spec) {
     if (t.renew_days != null && (!Number.isInteger(t.renew_days) || t.renew_days >= (t.days ?? d.days))) err(`${n}: renew_days må være mindre enn days`);
     if (t.renew_test != null && (typeof t.renew_test !== 'string' || !/^[a-z0-9-]{1,40}$/.test(t.renew_test))) err(`${n}: renew_test er en kort tekst (a-z, 0-9, -)`);
     if (t.renew_after != null && (typeof t.renew_after !== 'string' || !t.renew_test || t.renew_after === n)) err(`${n}: renew_after er navnet på et annet token og krever renew_test`);
-    if (t.allow_rights_change != null && typeof t.allow_rights_change !== 'boolean') err(`${n}: allow_rights_change er true eller false`);
+    if (t.allow_rights_change != null && typeof t.allow_rights_change !== 'boolean' && (typeof t.allow_rights_change !== 'string' || !/^[a-z0-9-]{1,40}$/.test(t.allow_rights_change))) err(`${n}: allow_rights_change er true, false eller en kort tekst (a-z, 0-9, -)`);
     if (!Array.isArray(t.policies) || !t.policies.length) err(`${n}: policies mangler`);
     for (const p of t.policies || []) {
       if (!SCOPES[p?.scope]) err(`${n}: ukjent scope ${p?.scope}`);

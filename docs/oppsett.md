@@ -72,7 +72,8 @@ i `github.json` i operations, så den ukentlige kontrollen der sier fra om en av
 Kl. 03:17 UTC kjører fornyeren første gang. Neste morgen viser **Status → Avansert › Avhengigheter › Fornyeren av
 tokenene** hva som ble fornyet. Tokenene som alt finnes, tas over og fornyes når det er under 30 dager igjen. Har et
 token i dag andre rettigheter enn i `tokens.json`, står det som *Feilet* med forklaring, og du får e-post. Da rettes
-lista i en pull request, eller tokenet får `"allow_rights_change": true` én gang.
+lista i en pull request, eller tokenet får `"allow_rights_change": true`, som gjelder én fornying
+([drift.md](drift.md#nye-rettigheter-på-et-token-som-finnes)).
 
 De gamle punktene for de samme tokenene i Avhengigheter (de som samler flere tokens på én linje) kan slettes når
 fornyeren har meldt seg. De nye heter *Cloudflare-token «navn»* og flyttes av seg selv.
