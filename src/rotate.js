@@ -14,7 +14,7 @@
 
 import { cf as cfClient, sha256hex } from './cf.js';
 import { SCOPES, daysOf, denyOf, lookupName, renewDaysOf } from './spec.js';
-import { loadSelf, loadState, saveSelf, saveState } from './state.js';
+import { clearJournal, loadJournal, loadSelf, loadState, saveJournal, saveSelf, saveState } from './state.js';
 
 export const DAY = 864e5;
 export const SELF_DAYS = 90;
@@ -213,8 +213,21 @@ export async function run(spec, env, deps) {
   // Et oppslagstoken som ble stående fra en kjøring som stoppet, slettes (det går uansett ut etter en time)
   if (mode === 'on') for (const x of all.filter((y) => y.name === lookupName(spec))) { try { await api.call('DELETE', `/accounts/${account}/tokens/${x.id}`); } catch { /* går ut av seg selv */ } }
 
+  const journaled = [];
   for (const t of spec.tokens) {
-    const st = state.tokens[t.name] || { pending: [] };
+    let st = state.tokens[t.name] || { pending: [] };
+    // Stoppet forrige kjøring midt i en fornying? Da finnes et nytt token som tilstanden ikke kjenner, og det er ukjent
+    // hvor mange hemmeligheter som fikk det. Begge beholdes, og tokenet fornyes på nytt, så alle får samme verdi og de
+    // andre slettes etter overlappen.
+    const j = await loadJournal(deps.kv, t.name);
+    if (j?.id) {
+      journaled.push(t.name);
+      if (j.id !== st.current?.id && all.some((x) => x.id === j.id && x.name === t.name)) {
+        st = { ...st, retry: true };
+        state.tokens[t.name] = st;
+        fail(`${t.name}: forrige kjøring stoppet midt i fornyingen, så det fornyes på nytt`);
+      }
+    }
     const same = all.filter((x) => x.name === t.name);
     const current = same.find((x) => x.id === st.current?.id) || same.slice().sort((a, b) => Date.parse(b.issued_on || 0) - Date.parse(a.issued_on || 0))[0];
     const exp = current?.expires_on ? Date.parse(current.expires_on) : NaN;
@@ -269,6 +282,8 @@ export async function run(spec, env, deps) {
       }
       const expiresOn = iso(now + daysOf(spec, t) * DAY);
       made = (await api.call('POST', `/accounts/${account}/tokens`, { name: t.name, policies, expires_on: expiresOn })).result;
+      await saveJournal(deps.kv, t.name, { id: made.id, at: iso(now) });
+      if (!journaled.includes(t.name)) journaled.push(t.name);
       await checkToken(spec, t, made.value, { account, zoneId, fetch: deps.fetch, wait, tries });
       for (const s of t.secrets) {
         await deps.gh.setEnvSecret(t.repo, s.env, s.name, await secretValue(s.from, made));
@@ -347,5 +362,7 @@ export async function run(spec, env, deps) {
 
   state.runs = [{ at: report.at, ok: report.ok, renewed: report.tokens.filter((r) => r.result === 'renewed').map((r) => r.name), failed: report.tokens.filter((r) => r.result === 'failed').map((r) => r.name) }, ...state.runs].slice(0, MAX_RUNS);
   await saveState(deps.kv, state);
+  // Journalen fjernes først når tilstanden er lagret
+  for (const name of journaled) { try { await clearJournal(deps.kv, name); } catch { /* prøves igjen neste natt */ } }
   return report;
 }
