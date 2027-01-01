@@ -40,6 +40,7 @@ export function validateSpec(spec) {
   if (typeof spec.bucket !== 'string' || !/^[a-z0-9-]{3,63}$/.test(spec.bucket)) err('bucket mangler');
   const names = new Set();
   const targets = new Set();
+  const owners = new Map();
   for (const t of spec.tokens) {
     const n = t?.name;
     if (typeof n !== 'string' || !NAME.test(n)) { err(`ugyldig navn ${JSON.stringify(n)}`); continue; }
@@ -65,9 +66,17 @@ export function validateSpec(spec) {
         if (!Array.isArray(p.workers) || !p.workers.length) err(`${n}: workers mangler`);
         for (const w of p.workers || []) {
           if (typeof w !== 'string' || !SCRIPT.test(w)) err(`${n}: ugyldig Worker ${JSON.stringify(w)}`);
-          else if ((spec.protected || []).includes(w)) err(`${n}: ${w} er beskyttet og kan ikke stå i noen token`);
+          else if ((spec.protected || []).includes(w) && w !== t.owns) err(`${n}: ${w} er beskyttet og kan ikke stå i noen token`);
         }
       } else if (p?.workers != null) err(`${n}: workers hører bare til scope workers`);
+    }
+    // owns: publiseringstokenet til en beskyttet Worker selv. Det får bare den ene Workeren, og bare ett token kan eie den.
+    if (t.owns != null) {
+      const ws = (t.policies || []).filter((p) => p?.scope === 'workers').flatMap((p) => p.workers || []);
+      if (!(spec.protected || []).includes(t.owns)) err(`${n}: owns må være en Worker i protected`);
+      else if (ws.length !== 1 || ws[0] !== t.owns) err(`${n}: et token som eier ${t.owns}, får bare den Workeren`);
+      else if (owners.has(t.owns)) err(`${n}: ${t.owns} eies alt av ${owners.get(t.owns)}`);
+      else owners.set(t.owns, n);
     }
     if (!Array.isArray(t.secrets) || !t.secrets.length) err(`${n}: secrets mangler`);
     for (const s of t.secrets || []) {
@@ -100,7 +109,7 @@ export const lookupName = (spec) => `${spec.self}-lookup`;
 /** Kallene som skal avvises for et token: deny fra lista, og for scope workers hver beskyttet Worker. */
 export const denyOf = (spec, t) => [...new Set([
   ...(t.deny || []),
-  ...(t.policies.some((p) => p.scope === 'workers') ? (spec.protected || []).map((w) => `/accounts/{account}/workers/scripts/${w}/settings`) : []),
+  ...(t.policies.some((p) => p.scope === 'workers') ? (spec.protected || []).filter((w) => w !== t.owns).map((w) => `/accounts/{account}/workers/scripts/${w}/settings`) : []),
 ])];
 export const daysOf = (spec, t) => t.days ?? spec.defaults.days;
 export const renewDaysOf = (spec, t) => t.renew_days ?? spec.defaults.renew_days;

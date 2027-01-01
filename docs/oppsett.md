@@ -59,7 +59,7 @@ Skriptet gjør resten og stopper bare for dette:
    etter en måned.
 2. **GitHub-appen** (to klikk). Skriptet lager appen med rettighetene ferdig utfylt (bare *Environments: Read and
    write*). Trykk **Create GitHub App**. App ID og nøkkelen går rett i Workeren og lagres ikke på PC-en. Så åpnes
-   installasjonen: **Only select repositories** → `wx`, `status`, `airspace`, `flights`, `hofstadnet-web`, `app`, `knowledge` → Install. Kommer det et nytt repo i `tokens.json`, legges det til under
+   installasjonen: **Only select repositories** → `wx`, `status`, `airspace`, `flights`, `hofstadnet-web`, `app`, `knowledge`, `account` → Install. Kommer det et nytt repo i `tokens.json`, legges det til under
    https://github.com/organizations/hofstadnet/settings/installations → HofstadNET Token Rotator → Configure.
 
 Resten gjør skriptet selv: KV-lageret, publiseringen, hemmelighetene, nøkkelen for rapportene i status og ny
