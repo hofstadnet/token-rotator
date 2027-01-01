@@ -65,9 +65,10 @@ en Worker, lages ikke tokenet. En ny Worker må derfor lages første gang fra PC
 
 Workers i `protected` (Konto) kan ikke stå i noen token. Unntaket er publiseringstokenet til Workeren selv: et token med `owns` kan få bare den ene Workeren, og bare ett token kan eie den (`account-deploy`). Det prøves fortsatt mot de andre beskyttede. Hvert nytt token med scope `workers` prøves mot dem før det
 tas i bruk, og når det dem, slettes det. Lista godtar ingen rettighet som gjelder alle Workers eller alle
-D1-databaser (`Workers Scripts Write`, `Workers Editor`, `D1 Write` og lignende): D1 kan ikke snevres inn til én
-database, så alle tokenene i lista har bare `D1 Read`. Det som må skrive i en database (en ny database, gjenoppretting),
-gjøres fra PC-en.
+D1-databaser (`Workers Scripts Write`, `Workers Editor`, `D1 Write` og lignende), og heller ikke skriving i alle
+R2-bøtter (`Workers R2 Storage Write`) eller i innloggingen (`Access: Identity Providers Write`). De kan ikke snevres
+inn, så tokenene i lista har bare Read der. Det som må skrive (en ny database eller bøtte, endret livssyklus eller lås
+på en bøtte, endret innlogging, gjenoppretting), gjøres fra PC-en. Objekter i én bøtte går fortsatt med scope `bucket`.
 
 Publiseringen i repoene oppdaterer ikke egne adresser (custom domains): de er satt opp fra før, og
 rettighetene til dem gjelder hele kontoen. Ny eller endret adresse gjøres fra PC-en med `npx wrangler deploy`.

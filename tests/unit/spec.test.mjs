@@ -36,7 +36,7 @@ test('et token uten check stoppes, unntatt R2-nøklene', () => {
 test('ingen token får skrive i alle Workers eller alle D1-databaser, og de beskyttede står ikke i noen', () => {
   const base = { self: 'token-rotator', zone: 'example.invalid', bucket: 'b-1', defaults: { days: 60, renew_days: 30, overlap_days: 7 }, protected: ['konto'] };
   const tok = (policies) => ({ ...base, tokens: [{ name: 'x-deploy', repo: 'x', check: ['/accounts/{account}/workers/scripts/x/settings'], policies, secrets: [{ env: 'production', name: 'CLOUDFLARE_DEPLOY_TOKEN', from: 'value' }] }] });
-  for (const g of ['Workers Scripts Write', 'Workers Editor', 'Workers Admin', 'D1 Write', 'D1 Edit']) {
+  for (const g of ['Workers Scripts Write', 'Workers Editor', 'Workers Admin', 'D1 Write', 'D1 Edit', 'Workers R2 Storage Write', 'Access: Identity Providers Write']) {
     assert.throws(() => validateSpec(tok([{ scope: 'account', groups: [g] }])), /gjelder hele kontoen/, g);
   }
   assert.throws(() => validateSpec(tok([{ scope: 'workers', workers: ['x', 'konto'], groups: ['Individual Workers Editor'] }])), /beskyttet/);

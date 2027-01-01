@@ -18,10 +18,11 @@ const REPO = /^[a-z0-9][a-z0-9._-]{0,99}$/;
 const PATH = /^\/(accounts\/\{account\}|zones\/\{zone\})\/[a-z0-9_/-]{1,120}$/;
 // Rettigheter fornyeren aldri gir videre: de som lager token, endrer medlemmer eller rører fakturering.
 const FORBIDDEN = /api tokens|member|billing|account settings write|user details/i;
-// Rettigheter som gjelder alle Workers eller alle D1-databaser i kontoen. Med dem kan et token skrive over Workers og
-// databaser det ikke hører til, også dem i «protected». Publisering bruker scope «workers» med egne Workers, og D1
-// kan ikke snevres inn til én database, så ingen token i lista får skrive i D1.
-const BROAD = /^(workers scripts (write|edit)|workers (editor|admin)|d1 (write|edit))$/i;
+// Rettigheter som gjelder alle Workers, alle D1-databaser eller alle R2-bøtter i kontoen, eller innloggingen (IdP).
+// Med dem kan et token endre det som ikke hører til det, også Konto («protected»), sikkerhetskopiene og hvem
+// innloggingen sier at man er. Publisering bruker scope «workers» med egne Workers. D1, bøttene og IdP kan ikke snevres
+// inn, så ingen token i lista får skrive der (R2-objekter i én bøtte går med scope bucket).
+const BROAD = /^(workers scripts (write|edit)|workers (editor|admin)|d1 (write|edit)|workers r2 storage (write|edit)|access: identity providers (write|edit))$/i;
 const SCRIPT = /^[a-z0-9][a-z0-9_-]{0,62}$/;
 
 export class SpecError extends Error {}
