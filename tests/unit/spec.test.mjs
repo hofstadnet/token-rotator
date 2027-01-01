@@ -50,3 +50,17 @@ test('i tokens.json er Konto beskyttet, og alle publiseringstokens gjelder bare 
     assert.ok(t.policies.some((p) => p.scope === 'workers'), t.name);
   }
 });
+
+test('en beskyttet Worker kan bare stå i tokenet som eier den, og da alene', () => {
+  const base = { ...clone(real), protected: ['vern'] };
+  const tok = (extra) => ({ name: 'vern-deploy', repo: 'vern', check: ['/accounts/{account}/d1/database'], secrets: [{ env: 'production', name: 'CLOUDFLARE_DEPLOY_TOKEN', from: 'value' }], ...extra });
+  const w = (workers) => [{ scope: 'workers', workers, groups: ['Individual Workers Editor'] }];
+  const spec = (t) => ({ ...base, tokens: [t] });
+  assert.throws(() => validateSpec(spec(tok({ policies: w(['vern']) }))), /beskyttet/);
+  validateSpec(spec(tok({ owns: 'vern', policies: w(['vern']) })));
+  assert.throws(() => validateSpec(spec(tok({ owns: 'vern', policies: w(['vern', 'annen']) }))), /bare den Workeren/);
+  assert.throws(() => validateSpec(spec(tok({ owns: 'annen', policies: w(['annen']) }))), /owns må være/);
+  const a = tok({ owns: 'vern', policies: w(['vern']) });
+  const b = { ...a, name: 'vern-deploy-2', secrets: [{ env: 'production', name: 'OTHER_TOKEN', from: 'value' }] };
+  assert.throws(() => validateSpec({ ...base, tokens: [a, b] }), /eies alt/);
+});

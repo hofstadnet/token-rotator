@@ -63,7 +63,7 @@ Publiseringstokenene har scope `workers`: rettigheten *Individual Workers Editor
 bare kan lese Workers-lista (`token-rotator-lookup`, høyst en time), slår opp taggene og sletter det igjen. Finnes ikke
 en Worker, lages ikke tokenet. En ny Worker må derfor lages første gang fra PC-en, før den legges i lista.
 
-Workers i `protected` (Konto) kan ikke stå i noen token. Hvert nytt token med scope `workers` prøves mot dem før det
+Workers i `protected` (Konto) kan ikke stå i noen token. Unntaket er publiseringstokenet til Workeren selv: et token med `owns` kan få bare den ene Workeren, og bare ett token kan eie den (`account-deploy`). Det prøves fortsatt mot de andre beskyttede. Hvert nytt token med scope `workers` prøves mot dem før det
 tas i bruk, og når det dem, slettes det. Lista godtar ingen rettighet som gjelder alle Workers eller alle
 D1-databaser (`Workers Scripts Write`, `Workers Editor`, `D1 Write` og lignende): D1 kan ikke snevres inn til én
 database, så alle tokenene i lista har bare `D1 Read`. Det som må skrive i en database (en ny database, gjenoppretting),
